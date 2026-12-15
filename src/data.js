@@ -8,7 +8,7 @@ export const SPELLS = {
   lightning:{ id:'lightning',name:'Arc Lightning',kind:'offense', damage:26, mana:16, cooldown:0.5,  speed:1050,gravity:0,   radius:6,  color:'#c9a7ff', chain:1, desc:'Fast arc that chains to a second foe.' },
   // modifiers — always apply while slotted in the wand
   scatter:  { id:'scatter',  name:'Scatter',     kind:'modifier', projectiles:2, damageMul:0.8, manaMul:1.5, desc:'+2 projectiles, wider spread, a bit weaker each.' },
-  homing:   { id:'homing',   name:'Homing',      kind:'modifier', desc:'Projectiles curve toward nearby monsters.' },
+  homing:   { id:'homing',   name:'Homing',      kind:'modifier', desc:'Projectiles bend slightly toward nearby monsters (weak).' },
   pierce:   { id:'pierce',   name:'Pierce',      kind:'modifier', desc:'Projectiles pass through monsters.' },
   heavy:    { id:'heavy',    name:'Heavy',       kind:'modifier', damageMul:1.8, manaMul:1.6, speedMul:0.8, desc:'Much heavier hits, slower shots.' },
 };
@@ -38,6 +38,36 @@ export const ENEMIES = {
 
 const WAND_PREFIX = ['Amber','Gloam','Ember','Frost','Storm','Vine','Dusk','Runed','Hollow','Star'];
 const WAND_SUFFIX = ['Wand','Rod','Scepter','Branch','Needle','Spire','Whisper','Fang'];
+
+// ── Depth palettes: level 1 is warm brown earth; the deeper you go the
+// darker, colder and more alien the rock becomes (brown → rust → plum →
+// violet → indigo → abyss blue-black). Colours lerp smoothly by depth.
+const PALETTE_STOPS = [
+  { d:1,  top:'#2e2013', mid:'#1d130b', rock:'#5d4226', rockTop:'#9a744a', far:'#3a2817' },
+  { d:2,  top:'#2b1a12', mid:'#1a0f0a', rock:'#5a3323', rockTop:'#96604a', far:'#382016' },
+  { d:3,  top:'#241016', mid:'#150a10', rock:'#4e2a33', rockTop:'#85505e', far:'#2e1a20' },
+  { d:4,  top:'#1d1026', mid:'#120a1a', rock:'#41305c', rockTop:'#7560a8', far:'#281c40' },
+  { d:5,  top:'#140f2e', mid:'#0c0a20', rock:'#2f2c5e', rockTop:'#5f5bb0', far:'#1d1b3e' },
+  { d:7,  top:'#0a1226', mid:'#060a18', rock:'#1f3350', rockTop:'#4a6fa0', far:'#122036' },
+  { d:9,  top:'#070812', mid:'#04050c', rock:'#16202e', rockTop:'#3d5a78', far:'#0c1420' },
+  { d:12, top:'#050308', mid:'#020207', rock:'#101820', rockTop:'#2e4a66', far:'#080c14' },
+];
+function hexLerp(a, b, t) {
+  const pa = [1, 3, 5].map(i => parseInt(a.slice(i, i + 2), 16));
+  const pb = [1, 3, 5].map(i => parseInt(b.slice(i, i + 2), 16));
+  return 'rgb(' + pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',') + ')';
+}
+export function paletteForDepth(depth) {
+  const d = Math.max(1, depth);
+  const stops = PALETTE_STOPS;
+  const mix = (a, b, t) => ({ top: hexLerp(a.top, b.top, t), mid: hexLerp(a.mid, b.mid, t), rock: hexLerp(a.rock, b.rock, t), rockTop: hexLerp(a.rockTop, b.rockTop, t), far: hexLerp(a.far, b.far, t) });
+  if (d <= stops[0].d) return mix(stops[0], stops[0], 0);
+  const last = stops[stops.length - 1];
+  if (d >= last.d) return mix(last, last, 0);
+  let i = 0; while (stops[i + 1].d < d) i++;
+  const a = stops[i], b = stops[i + 1];
+  return mix(a, b, (d - a.d) / (b.d - a.d));
+}
 
 /** Difficulty scaling for a depth (1-based). */
 export function depthScale(depth) {

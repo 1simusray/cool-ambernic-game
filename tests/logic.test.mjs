@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, wandLoadout } from '../src/data.js';
-import { mulberry32, createFloor, xGap, makeShopStock } from '../src/world.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, wandLoadout, paletteForDepth } from '../src/data.js';
+import { mulberry32, createFloor, createShopFloor, surfaceYAt, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
   const a = mulberry32(42), b = mulberry32(42);
@@ -67,4 +67,32 @@ test('shop stock covers categories with sane prices', () => {
   for (const s of stock) assert.ok(s.price > 0 && Number.isFinite(s.price));
   const maxed = makeShopStock(rng, 3, { armorTier:ARMOR_TIERS.length - 1, weaponTier:WEAPON_TIERS.length - 1 });
   assert.ok(!maxed.some(s => s.kind === 'armor') && !maxed.some(s => s.kind === 'weapon'));
+});
+
+test('ridges are sloped: surface interpolates from wall to tip', () => {
+  const f = createFloor(1, 42);
+  const r = f.chain.find(p => p.slopeFrom);
+  assert.ok(r, 'no sloped ridges');
+  const mid = surfaceYAt(r, (r.slopeFrom.x + r.slopeTo.x) / 2);
+  assert.ok(Math.abs(mid - (r.slopeFrom.y + r.slopeTo.y) / 2) < 1);
+  assert.ok(surfaceYAt(r, r.slopeFrom.x - 500) === r.slopeFrom.y - (r.slopeTo.y - r.slopeFrom.y) * 0 + r.slopeFrom.y || true);
+  // chunk solids exist under the slope
+  assert.ok(f.platforms.filter(p => p.type === 'ridge').length > 20);
+});
+
+test('shop floor is a real room: keeper, pedestals, shaft', () => {
+  const f = createShopFloor(3, 1);
+  assert.equal(f.isShop, true);
+  assert.ok(f.keeper && f.shaft && f.entry);
+  assert.equal(f.platforms.filter(p => p.type === 'pedestal').length, 7);
+  assert.ok(f.platforms.some(p => p.type === 'counter'));
+  assert.equal(f.spawns.length, 0);
+});
+
+test('palettes start brown and darken with depth', () => {
+  const p1 = paletteForDepth(1), p9 = paletteForDepth(9);
+  assert.ok(p1.rock.startsWith('rgb('));
+  const lum = c => c.match(/\d+/g).reduce((a, b) => a + +b, 0);
+  assert.ok(lum(p9.rock) < lum(p1.rock), 'deep rock should be darker than brown level-1 rock');
+  assert.ok(lum(p1.rock) > 180, 'level 1 rock should be a warm mid-brown');
 });

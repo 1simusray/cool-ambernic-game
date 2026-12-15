@@ -3,8 +3,8 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, depthScale, makeWand, wandLoadout, describeWand } from './data.js';
-import { createFloor, makeShopStock, mulberry32 } from './world.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, depthScale, makeWand, wandLoadout, describeWand, paletteForDepth } from './data.js';
+import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -27,11 +27,11 @@ function resize() {
 window.addEventListener('resize', resize); resize();
 
 // ── Game state ──────────────────────────────────────────────────────────────
-let state = 'title'; // title | play | shop | pause | dead
+let state = 'title'; // title | play | tinker | pause | dead
 let floor = null, enemies = [], projectiles = [], particles = [], pickups = [], texts = [];
 let cam = { x: 0, y: 0 }, shake = 0, time = 0;
 let player = null, runStats = null;
-let shop = null;
+let tinker = null;
 
 function freshPlayer() {
   const starter = { name:'Ember Wand', rarity:'Common', color:'#c9d1d9', slots:2, spells:['bolt'], damageMul:1, castRate:3.2, manaCost:6, spread:5, castIndex:0 };
@@ -49,8 +49,13 @@ function freshPlayer() {
 function newRunStats() { return { kills:0, amberFound:0, chests:0, startedAt:performance.now() }; }
 
 // ── Floor / entity setup ────────────────────────────────────────────────────
-function loadFloor(depth) {
-  floor = createFloor(depth);
+function loadFloor(depth, shopFloor = false) {
+  groundLoot = [];
+  floor = shopFloor ? createShopFloor(depth) : createFloor(depth);
+  if (shopFloor) {
+    const stock = makeShopStock(mulberry32((Math.random() * 1e9) | 0), depth, { armorTier: player.armorTier, weaponTier: player.weaponTier });
+    floor.shopItems = stock.map((item, i) => ({ x: floor.pedestalXs[i] + 32, y: 590, item }));
+  }
   const scale = depthScale(depth);
   enemies = floor.spawns.map(s => {
     const def = ENEMIES[s.kind];
@@ -90,7 +95,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (state === 'play') pauseGame(true); else if (state === 'pause') pauseGame(false);
   }
-  if (state === 'shop') shopKey(e.code);
+  if (state === 'tinker' && (e.code === 'Escape' || e.code === 'Enter')) closeTinker();
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
 canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true; });
@@ -173,9 +178,15 @@ function moveAndCollide(e, dt) {
   // unions) resolves against the face actually entered, not any overlap.
   const prevX = e.x, prevY = e.y;
   e.x += e.vx * dt;
+  const tryStep = p => { // step-up assist (≤18px lips) so sloped chunk terrain walks smoothly
+    const lift = (e.y + e.h) - p.y;
+    if (lift <= 0 || lift > 18) return false;
+    const lifted = { x: e.x, y: p.y - e.h, w: e.w, h: e.h };
+    return !floor.platforms.some(o => o !== p && overlap(lifted, o));
+  };
   for (const p of floor.platforms) if (overlap(e, p)) {
-    if (e.vx > 0 && prevX + e.w <= p.x + 1) e.x = Math.min(e.x, p.x - e.w);
-    else if (e.vx < 0 && prevX >= p.x + p.w - 1) e.x = Math.max(e.x, p.x + p.w);
+    if (e.vx > 0 && prevX + e.w <= p.x + 1) { if (tryStep(p)) e.y = p.y - e.h; else e.x = Math.min(e.x, p.x - e.w); }
+    else if (e.vx < 0 && prevX >= p.x + p.w - 1) { if (tryStep(p)) e.y = p.y - e.h; else e.x = Math.max(e.x, p.x + p.w); }
   }
   e.x = clamp(e.x, 0, floor.width - e.w);
   e.y += e.vy * dt;
@@ -362,11 +373,11 @@ function updateProjectiles(dt) {
   for (const p of projectiles) {
     p.life -= dt;
     if (p.homing && !p.hostile) {
-      const t = nearestEnemy(p.x, p.y, 400);
+      const t = nearestEnemy(p.x, p.y, 255); // homing is deliberately weak
       if (t) {
         const want = Math.atan2((t.y+t.h/2)-p.y, (t.x+t.w/2)-p.x), cur = Math.atan2(p.vy, p.vx);
         let diff = want - cur; while (diff > Math.PI) diff -= 2*Math.PI; while (diff < -Math.PI) diff += 2*Math.PI;
-        const sp = Math.hypot(p.vx, p.vy), na = cur + clamp(diff, -7*dt, 7*dt);
+        const sp = Math.hypot(p.vx, p.vy), na = cur + clamp(diff, -2.3*dt, 2.3*dt);
         p.vx = Math.cos(na) * sp; p.vy = Math.sin(na) * sp;
       }
     }
@@ -443,12 +454,19 @@ function updateFx(dt) {
 
 // ── Interactables ───────────────────────────────────────────────────────────
 let groundLoot = []; // {kind:'wand'|'spell', x,y, wand?, spell?, t}
-function nearPortal() { const p = floor.portal; return overlap(player, { x:p.x - 16, y:p.y - 20, w:p.w + 32, h:p.h + 30 }); }
+function nearPortal() { if (floor.isShop) return false; const p = floor.portal; return overlap(player, { x:p.x - 16, y:p.y - 20, w:p.w + 32, h:p.h + 30 }); }
 function nearChest() { return floor.chests.find(c => !c.opened && overlap(player, { x:c.x - 14, y:c.y - 20, w:c.w + 28, h:c.h + 30 })); }
 function nearLoot() { return groundLoot.find(l => Math.hypot((l.x+16)-(player.x+13), (l.y+16)-(player.y+19)) < 58); }
 
 function tryInteract() {
-  if (nearPortal()) { openShop(); return true; }
+  if (floor.isShop) {
+    if (nearShaft()) { descendFromShop(); return true; }
+    const it = nearShopItem();
+    if (it) { buyShopItem(it); return true; }
+    if (nearKeeper()) { openTinker(); return true; }
+    return false;
+  }
+  if (nearPortal()) { enterShop(); return true; }
   const c = nearChest();
   if (c) { openChest(c); return true; }
   const l = nearLoot();
@@ -488,6 +506,13 @@ function takeLoot(l) {
   }
 }
 function currentPrompt() {
+  if (floor.isShop) {
+    if (nearShaft()) return '▼ A / E / USE — Take the shaft down to the next depth';
+    const it = nearShopItem();
+    if (it) return `✦ A / E / USE — Buy ${it.item.title} · ◈${it.item.price} — ${it.item.desc}`;
+    if (nearKeeper()) return '✦ A / E / USE — Talk to Branna: tinker wand spells';
+    return null;
+  }
   if (nearPortal()) return '▼ A / E / USE — Enter the between-floors shop';
   if (nearChest()) return '✦ A / E / USE — Open chest';
   const l = nearLoot();
@@ -556,71 +581,57 @@ function updatePlayer(dt, inp) {
   if (p.castCd <= 0) p.facing = Math.cos(p.aimAngle) < -0.2 || Math.cos(p.aimAngle) > 0.2 ? Math.sign(Math.cos(p.aimAngle)) || p.facing : p.facing;
 }
 
-// ── Shop ────────────────────────────────────────────────────────────────────
-function openShop() {
-  state = 'shop';
-  const rng = mulberry32((Math.random() * 1e9) | 0);
-  shop = { stock: makeShopStock(rng, floor.depth, { armorTier:player.armorTier, weaponTier:player.weaponTier }), focus:0, tinkerWand:player.wandIndex, padPrev:{} };
-  $('shop-screen').classList.remove('hidden');
-  $('next-depth').textContent = floor.depth + 1;
+// ── Shop: a real room — Branna, her counter, pedestals of wares, a shaft ──
+function enterShop() {
+  loadFloor(floor.depth, true);
   sfx.portal();
-  renderShop();
+  toast('The Between-Floors Shop! Walk to a pedestal and press USE (A / E) to buy. Branna tinkers wands; the shaft on the right goes deeper.');
 }
-function closeShop(descend) {
-  $('shop-screen').classList.add('hidden');
-  shop = null;
-  if (descend) {
-    const next = floor.depth + 1;
-    player.hp = Math.min(player.maxHp, player.hp + 20);
-    groundLoot = [];
-    loadFloor(next);
-    toast(`Depth ${next} — the monsters grow meaner…`);
+function descendFromShop() {
+  const next = floor.depth + 1;
+  player.hp = Math.min(player.maxHp, player.hp + 20);
+  loadFloor(next);
+  sfx.portal();
+  toast(`Depth ${next} — the walls turn darker, the monsters meaner…`);
+}
+function nearShaft() {
+  if (!floor.isShop) return false;
+  const sh = floor.shaft;
+  return overlap(player, { x: sh.x - 18, y: sh.y - 26, w: sh.w + 36, h: sh.h + 34 });
+}
+function nearShopItem() {
+  if (!floor.isShop) return null;
+  const pcx = player.x + 13, pcy = player.y + 19;
+  let best = null, bd = Infinity;
+  for (const e of floor.shopItems) {
+    if (e.item.sold) continue;
+    const d = Math.hypot(e.x - pcx, (e.y - 28) - pcy);
+    if (d < bd) { bd = d; best = e; }
   }
-  state = 'play';
+  return bd < 108 ? best : null;
 }
-function renderShop() {
-  $('shop-amber').textContent = `◈ ${player.amber} Amber`;
-  const wrap = $('shop-items'); wrap.innerHTML = '';
-  shop.stock.forEach((item, i) => {
-    const b = document.createElement('button');
-    b.className = 'shop-item' + (shop.focus === i ? ' focused' : '');
-    const sold = item.sold;
-    const cant = !sold && player.amber < item.price;
-    b.innerHTML = `<span><span class="si-title">${item.title}</span><div class="si-desc">${item.desc}${item.wand ? '<br>Spells: ' + item.wand.spells.map(s => SPELLS[s].name).join(' + ') : ''}</div></span><span class="si-price${cant ? ' cant' : ''}">${sold ? 'SOLD' : '◈ ' + item.price}</span>`;
-    b.disabled = sold;
-    b.onclick = () => { shop.focus = i; buyItem(i); };
-    b.onmouseenter = () => { shop.focus = i; renderShopFocus(); };
-    wrap.appendChild(b);
-  });
-  const d = $('btn-descend');
-  d.classList.toggle('big-btn', true);
-  d.style.outline = shop.focus === shop.stock.length ? '3px solid #fff' : '';
-  renderTinker();
+function nearKeeper() {
+  return floor.isShop && Math.abs((player.x + 13) - floor.keeper.x) < 100 && Math.abs(player.y - floor.keeper.y) < 180;
 }
-function renderShopFocus() { // light-weight: only classes (called on hover)
-  document.querySelectorAll('.shop-item').forEach((el, i) => el.classList.toggle('focused', shop.focus === i));
-  $('btn-descend').style.outline = shop.focus === shop.stock.length ? '3px solid #fff' : '';
-}
-function buyItem(i) {
-  const item = shop.stock[i];
-  if (!item || item.sold) return;
+function buyShopItem(entry) {
+  const item = entry.item;
   if (player.amber < item.price) { toast(`Not enough amber for ${item.title} (◈ ${player.amber}/${item.price})`); sfx.hit(); return; }
   player.amber -= item.price; item.sold = true; sfx.buy();
+  burst(entry.x, entry.y - 30, 16, '#ffd166', 200, .5, 3);
   switch (item.kind) {
     case 'armor': {
       const oldMax = player.maxHp;
       player.armorTier = item.tier;
       player.maxHp = 100 + ARMOR_TIERS[item.tier].hp;
       player.hp += player.maxHp - oldMax;
-      toast(`${item.title} equipped! (${Math.round(ARMOR_TIERS[item.tier].dr*100)}% reduction)`);
-      break; }
+      toast(`${item.title} equipped! (${Math.round(ARMOR_TIERS[item.tier].dr * 100)}% damage reduction)`); break; }
     case 'weapon': player.weaponTier = item.tier; toast(`${item.title} equipped — melee ${WEAPON_TIERS[item.tier].damage} dmg (X)`); break;
     case 'wand': {
       const old = player.wands[player.wandIndex];
       player.wands[player.wandIndex] = item.wand;
-      for (const s of item.wand.spells) if (!player.ownedSpells.includes(s)) player.ownedSpells.push(s);
-      toast(`Bought ${item.wand.name}! Replaced ${old.name}.`);
-      groundLoot.push({ kind:'wand', x:floor.portal.x - 60, y:floor.portal.y + 40, wand:old, t:0 });
+      for (const sp of item.wand.spells) if (!player.ownedSpells.includes(sp)) player.ownedSpells.push(sp);
+      toast(`Bought ${item.wand.name}! Your old ${old.name} sits on the pedestal.`);
+      groundLoot.push({ kind: 'wand', x: entry.x - 16, y: 536, wand: old, t: 0 });
       break; }
     case 'potion-heal': player.potionsHeal++; toast('Heal potion +1 (LT / R)'); break;
     case 'potion-shield': player.potionsShield++; toast('Aegis draught +1'); break;
@@ -628,20 +639,30 @@ function buyItem(i) {
       if (!player.ownedSpells.includes(item.spell)) player.ownedSpells.push(item.spell);
       const w = player.wands[player.wandIndex];
       if (w.spells.length < w.slots && !w.spells.includes(item.spell)) w.spells.push(item.spell);
-      toast(`Learned ${SPELLS[item.spell].name}!`); break; }
-    case 'heal': player.hp = player.maxHp; toast('Fully rested. ❤'); break;
+      toast(`Learned ${SPELLS[item.spell].name}! Talk to Branna to tinker.`); break; }
+    case 'heal': player.hp = player.maxHp; toast('Fully rested at the shrine. ❤'); break;
   }
-  renderShop();
 }
+function openTinker() {
+  state = 'tinker'; tinker = { wand: player.wandIndex, bPrev: false, aPrev: false };
+  $('shop-screen').classList.remove('hidden');
+  sfx.swap();
+  renderTinker();
+}
+function closeTinker() {
+  if (state !== 'tinker') return;
+  $('shop-screen').classList.add('hidden');
+  tinker = null; state = 'play'; sfx.swap();
+}
+$('btn-tinker-close').onclick = closeTinker;
 function renderTinker() {
   const info = $('tinker-info'), owned = $('owned-spells');
-  const w = player.wands[shop.tinkerWand];
-  info.innerHTML = `Wand ${shop.tinkerWand + 1}: <b>${w.name}</b> — slots [${w.spells.map(s => SPELLS[s].name).join(' + ') || 'empty'}] (${w.spells.length}/${w.slots}) &nbsp;·&nbsp; click a slotted spell below to remove it`;
+  const w = player.wands[tinker.wand];
+  info.innerHTML = `Wand ${tinker.wand + 1}: <b>${w.name}</b> — slots [${w.spells.map(sp => SPELLS[sp].name).join(' + ') || 'empty'}] (${w.spells.length}/${w.slots})<br>Click a slotted spell to remove it, an owned spell to slot it in.`;
   const swapBtn = document.createElement('button');
-  swapBtn.className = 'spell-chip'; swapBtn.textContent = `⇄ Tinker wand ${shop.tinkerWand === 0 ? 2 : 1}`;
-  swapBtn.onclick = () => { shop.tinkerWand = 1 - shop.tinkerWand; player.wandIndex = shop.tinkerWand; renderTinker(); };
+  swapBtn.className = 'spell-chip'; swapBtn.textContent = `⇄ Tinker wand ${tinker.wand === 0 ? 2 : 1}`;
+  swapBtn.onclick = () => { tinker.wand = 1 - tinker.wand; player.wandIndex = tinker.wand; renderTinker(); };
   info.appendChild(document.createElement('br')); info.appendChild(swapBtn);
-
   owned.innerHTML = '';
   for (const sid of player.ownedSpells) {
     const chip = document.createElement('button');
@@ -652,7 +673,7 @@ function renderTinker() {
     chip.onclick = () => {
       if (equipped) {
         if (w.spells.length <= 1) { toast('A wand needs at least one spell.'); return; }
-        w.spells = w.spells.filter(s => s !== sid);
+        w.spells = w.spells.filter(sp => sp !== sid);
       } else {
         if (w.spells.length >= w.slots) { toast(`${w.name} has no free slots — remove a spell first.`); sfx.hit(); return; }
         w.spells.push(sid);
@@ -662,25 +683,12 @@ function renderTinker() {
     owned.appendChild(chip);
   }
 }
-function shopKey(c) {
-  const n = shop.stock.length;
-  if (c === 'ArrowDown' || c === 'KeyS') { shop.focus = Math.min(n, shop.focus + 1); renderShop(); }
-  else if (c === 'ArrowUp' || c === 'KeyW') { shop.focus = Math.max(0, shop.focus - 1); renderShop(); }
-  else if (c === 'Enter' || c === 'Space') { shop.focus === n ? closeShop(true) : buyItem(shop.focus); }
-  else if (c === 'Escape' || c === 'KeyB') closeShop(true);
-}
-$('btn-descend').onclick = () => closeShop(true);
-function updateShopPad() { // gamepad nav in shop: D-pad/stick + A/RT buy, B descend
-  if (!shop) return;
+function updateTinkerPad() { // gamepad B/A closes the tinker panel
+  if (!tinker) return;
   const pad = readPad(); if (!pad) return;
-  const dn = padBtn(pad,13) || (pad.axes[1] || 0) > 0.6, up = padBtn(pad,12) || (pad.axes[1] || 0) < -0.6;
-  const a = padBtn(pad,0) || padBtn(pad,7), b = padBtn(pad,1);
-  const n = shop.stock.length;
-  if (dn && !shop.padPrev.dn) { shop.focus = Math.min(n, shop.focus + 1); renderShop(); }
-  if (up && !shop.padPrev.up) { shop.focus = Math.max(0, shop.focus - 1); renderShop(); }
-  if (a && !shop.padPrev.a) { shop.focus === n ? closeShop(true) : buyItem(shop.focus); }
-  if (b && !shop.padPrev.b) closeShop(true);
-  shop.padPrev = { dn, up, a, b };
+  const b = padBtn(pad, 1), a = padBtn(pad, 0);
+  if ((b && !tinker.bPrev) || (a && !tinker.aPrev)) closeTinker();
+  tinker.bPrev = b; tinker.aPrev = a;
 }
 
 // ── Flow: start / pause / death ─────────────────────────────────────────────
@@ -764,16 +772,8 @@ function updateHUD() {
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────────
-const DEPTH_PALETTES = [
-  { top:'#241238', mid:'#170b2a', rock:'#4a3866', rockTop:'#7a5ea8', far:'#33204d' },
-  { top:'#1d1030', mid:'#120826', rock:'#3d2f5e', rockTop:'#6a55a3', far:'#2a1b47' },
-  { top:'#160a24', mid:'#0d0618', rock:'#332452', rockTop:'#5a439b', far:'#211338' },
-  { top:'#200a1e', mid:'#140512', rock:'#45204a', rockTop:'#7d3d83', far:'#2e1433' },
-  { top:'#160d08', mid:'#0e0703', rock:'#4d2c17', rockTop:'#8a5426', far:'#301a0c' },
-  { top:'#081a1c', mid:'#051214', rock:'#17474a', rockTop:'#2e7d7f', far:'#0f2e30' },
-];
 function drawBackground() {
-  const pal = DEPTH_PALETTES[Math.min(DEPTH_PALETTES.length - 1, Math.floor((floor.depth - 1) / 2))];
+  const pal = paletteForDepth(floor.depth);
   const g = ctx.createLinearGradient(0, 0, 0, VH);
   g.addColorStop(0, pal.top); g.addColorStop(1, pal.mid);
   ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
@@ -812,16 +812,17 @@ function drawBackground() {
   ctx.globalAlpha = 1;
 }
 function drawPlatforms() {
-  const pal = DEPTH_PALETTES[Math.min(DEPTH_PALETTES.length - 1, Math.floor((floor.depth - 1) / 2))];
+  const pal = paletteForDepth(floor.depth);
   for (const p of floor.platforms) {
     if (p.x + p.w < cam.x - 40 || p.x > cam.x + viewW() + 40) continue;
+    if (p.type === 'counter') continue; // drawn in drawShopScene, over the keeper's legs
     const isWall = p.type === 'wallL' || p.type === 'wallR' || p.type === 'wallC';
-    ctx.fillStyle = p.type === 'bottom' ? '#2b1c47' : pal.rock;
+    ctx.fillStyle = p.type === 'pedestal' ? '#6b4a2a' : pal.rock;
     ctx.fillRect(p.x, p.y, p.w, p.h);
-    if (isWall) { ctx.fillStyle = 'rgba(0,0,0,.34)'; ctx.fillRect(p.x, p.y, p.w, p.h); } // walls sit deeper in shadow
+    if (isWall || p.type === 'bottom') { ctx.fillStyle = isWall ? 'rgba(0,0,0,.34)' : 'rgba(0,0,0,.18)'; ctx.fillRect(p.x, p.y, p.w, p.h); } // walls/floor sit deeper in shadow
     // top surface catches light only where air is above (segments stacked under another are covered)
     const covered = floor.platforms.some(o => o !== p && Math.abs(o.y + o.h - p.y) <= 2 && o.x < p.x + p.w && o.x + o.w > p.x);
-    if (!covered) { ctx.fillStyle = pal.rockTop; ctx.fillRect(p.x, p.y, p.w, 6); ctx.fillStyle = 'rgba(255,255,255,.20)'; ctx.fillRect(p.x, p.y, p.w, 2); }
+    if (!covered) { ctx.fillStyle = p.type === 'pedestal' ? '#a5763f' : pal.rockTop; ctx.fillRect(p.x, p.y, p.w, 6); ctx.fillStyle = 'rgba(255,255,255,.20)'; ctx.fillRect(p.x, p.y, p.w, 2); }
     // cave-wall dressing: strata bands + lit inner face where the wall meets open air
     if (isWall) {
       ctx.fillStyle = 'rgba(0,0,0,.20)';
@@ -845,7 +846,7 @@ function drawPlatforms() {
     ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(p.x, p.y + p.h - 5, p.w, 5);
     // glowing crystal cluster growing off some platforms
     const ch = mulberry32(p.x * 7 + p.y * 13)();
-    if (ch > 0.42 && !isWall && p.type !== 'bottom' && p.w > 150) {
+    if (ch > 0.52 - Math.min(0.3, floor.depth * 0.02) && !isWall && p.type !== 'bottom' && p.w > 150) {
       const cxp = p.x + 24 + ch * (p.w - 48);
       const cols = ['#5eead4', '#c9a7ff', '#8be9ff', '#ffb84d'];
       const col = cols[Math.floor(mulberry32(p.x + p.y)() * 4)];
@@ -857,7 +858,18 @@ function drawPlatforms() {
       ctx.fillStyle = '#ffffff'; ctx.fillRect(cxp - 1, p.y - 20, 3, 3);
       ctx.globalAlpha = 1;
     }
-    if (p.type === 'spawn') { ctx.fillStyle = '#ffd166'; ctx.font = '11px monospace'; ctx.fillText('▼ DESCEND ▼', p.x + 12, p.y - 8); }
+    // tiny crystal shards sparkle along ridge chunks (denser deeper down)
+    if (p.type === 'ridge' && !covered) {
+      const sh = mulberry32(p.x * 13 + p.y * 17)();
+      if (sh > 0.8 - Math.min(0.3, floor.depth * 0.02)) {
+        const cols2 = ['#5eead4', '#c9a7ff', '#8be9ff', '#ffb84d'];
+        ctx.fillStyle = cols2[Math.floor(mulberry32(p.x + p.y * 3)() * 4)];
+        ctx.globalAlpha = 0.7 + Math.sin(time * 3 + p.x) * 0.3;
+        const cx2 = p.x + p.w / 2, hh2 = 7 + sh * 8;
+        ctx.beginPath(); ctx.moveTo(cx2 - 4, p.y); ctx.lineTo(cx2, p.y - hh2); ctx.lineTo(cx2 + 4, p.y); ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
     // decorative stalactite teeth hanging from the flat cave roof (visual only)
     if (p.type === 'wallC') {
       ctx.fillStyle = pal.rock;
@@ -867,6 +879,7 @@ function drawPlatforms() {
       }
     }
   }
+  if (floor.spawnMeta && !floor.isShop) { const sm = floor.spawnMeta; ctx.fillStyle = '#ffd166'; ctx.font = '11px monospace'; ctx.fillText('▼ DESCEND ▼', sm.slopeFrom.x + 36, sm.slopeFrom.y - 10); }
   // lava
   for (const l of floor.lava) {
     if (l.x + l.w < cam.x || l.x > cam.x + viewW()) continue;
@@ -906,9 +919,133 @@ function drawPlatforms() {
       ctx.beginPath(); ctx.ellipse(cx, cy, 22 + i * 9 + Math.sin(time * 3 + i) * 3, 34 + i * 11, Math.sin(time + i) * 0.16, 0, 7); ctx.stroke();
     }
     ctx.globalAlpha = 1; ctx.fillStyle = '#e9dcff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
-    ctx.fillText('SHOP ↓', cx, po.y - 14); ctx.textAlign = 'left';
+    ctx.fillText(floor.isShop ? '« ARRIVAL' : 'SHOP ↓', cx, po.y - 14); ctx.textAlign = 'left';
   }
 }
+function drawShopScene() {
+  if (!floor.isShop) return;
+  const k = floor.keeper;
+  // wall shelves stacked with bottled goods (decor)
+  ctx.fillStyle = '#6b4a2a';
+  for (const [sx, sy] of [[96, 300], [96, 432], [1320, 300], [1320, 432]]) {
+    ctx.fillRect(sx, sy, 184, 8);
+    const cols = ['#7ee08a', '#5ec8ff', '#ff7b3d', '#c9a7ff', '#ffd166'];
+    for (let i = 0; i < 6; i++) {
+      const bh = 16 + ((i * 7 + sy) % 3) * 4;
+      ctx.fillStyle = cols[(i + Math.floor(sx / 100)) % 5];
+      ctx.fillRect(sx + 12 + i * 30, sy - bh, 10, bh);
+      ctx.fillStyle = '#2b1c47'; ctx.fillRect(sx + 15 + i * 30, sy - bh - 5, 4, 5);
+    }
+    ctx.fillStyle = '#6b4a2a';
+  }
+  // descend shaft at the right end: dark hole, falling chevrons, sign
+  const sh = floor.shaft;
+  ctx.fillStyle = '#05030a'; ctx.fillRect(sh.x, sh.y + 34, sh.w, 630 - (sh.y + 34));
+  ctx.strokeStyle = '#c9a7ff'; ctx.lineWidth = 3; ctx.globalAlpha = .8;
+  ctx.strokeRect(sh.x, sh.y + 34, sh.w, 630 - (sh.y + 34));
+  ctx.globalAlpha = 1; ctx.fillStyle = '#c9a7ff';
+  for (let i = 0; i < 3; i++) {
+    const cy2 = sh.y + 40 + ((time * 46 + i * 20) % 44);
+    ctx.beginPath(); ctx.moveTo(sh.x + 14, cy2); ctx.lineTo(sh.x + sh.w / 2, cy2 + 12); ctx.lineTo(sh.x + sh.w - 14, cy2); ctx.lineTo(sh.x + sh.w - 14, cy2 + 5); ctx.lineTo(sh.x + sh.w / 2, cy2 + 17); ctx.lineTo(sh.x + 14, cy2 + 5); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = '#6b4a2a'; ctx.fillRect(sh.x - 26, sh.y - 30, sh.w + 52, 26);
+  ctx.fillStyle = '#ffe1a8'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('DESCEND ▼', sh.x + sh.w / 2, sh.y - 12); ctx.textAlign = 'left';
+
+  // Branna the keeper — torso/head/hat above the counter line (legs hidden behind it)
+  const bob = Math.sin(time * 2) * 1.5;
+  const cTop = (floor.platforms.find(p2 => p2.type === 'counter')?.y ?? 560);
+  ctx.save(); ctx.translate(k.x, cTop + 4 + bob);
+  ctx.fillStyle = '#6e3b2a'; // rusty robe torso
+  ctx.beginPath(); ctx.moveTo(-18, 4); ctx.lineTo(-13, -34); ctx.lineTo(13, -34); ctx.lineTo(18, 4); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#8a5540'; ctx.fillRect(-13, -30, 26, 30);
+  ctx.fillStyle = '#e8b98a'; ctx.beginPath(); ctx.arc(0, -46, 11, 0, 7); ctx.fill(); // head
+  ctx.fillStyle = '#ddd6c8'; ctx.beginPath(); ctx.moveTo(-8, -40); ctx.lineTo(8, -40); ctx.lineTo(0, -22); ctx.closePath(); ctx.fill(); // beard
+  ctx.fillStyle = '#120c1e'; ctx.beginPath(); ctx.arc(-4, -48, 1.8, 0, 7); ctx.arc(4, -48, 1.8, 0, 7); ctx.fill(); // eyes
+  ctx.fillStyle = '#ffb84d'; ctx.fillRect(-12, -58, 24, 5); // hat band
+  ctx.fillStyle = '#5a3d99'; ctx.beginPath(); ctx.moveTo(-10, -58); ctx.lineTo(2, -76); ctx.lineTo(10, -58); ctx.closePath(); ctx.fill(); // hat
+  ctx.strokeStyle = '#e8b98a'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(11, -28); ctx.lineTo(21, -16); ctx.stroke(); // arm
+  ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(21, -16); ctx.lineTo(29, -30); ctx.stroke(); // her wand
+  ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(30, -32, 3 + Math.sin(time * 5) * .8, 0, 7); ctx.fill();
+  ctx.restore();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.font = 'bold 20px monospace';
+  ctx.fillText('Branna the Keeper', k.x + 1, cTop - 86 + bob + 1);
+  ctx.fillStyle = '#ffe1a8';
+  ctx.fillText('Branna the Keeper', k.x, cTop - 86 + bob);
+  if (nearKeeper()) { ctx.fillStyle = '#ffd166'; ctx.font = '15px serif'; ctx.fillText('▼', k.x, cTop - 100 + bob + Math.sin(time * 5) * 2); }
+  ctx.textAlign = 'left';
+
+  // counter front
+  const c = floor.platforms.find(p2 => p2.type === 'counter');
+  if (c) {
+    ctx.fillStyle = '#7a5230'; ctx.fillRect(c.x, c.y, c.w, c.h);
+    ctx.fillStyle = '#a5763f'; ctx.fillRect(c.x - 4, c.y, c.w + 8, 10);
+    ctx.fillStyle = 'rgba(0,0,0,.35)';
+    for (let px = c.x + 52; px < c.x + c.w - 10; px += 55) ctx.fillRect(px, c.y + 14, 4, c.h - 20);
+    ctx.fillStyle = '#4a3521'; ctx.fillRect(c.x + c.w / 2 - 46, c.y + 26, 92, 24);
+    ctx.fillStyle = '#ffb84d'; ctx.font = 'bold 13px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('◈ SHOP', c.x + c.w / 2, c.y + 43); ctx.textAlign = 'left';
+  }
+
+  // wares displayed on their pedestals
+  const near = nearShopItem();
+  for (const e of floor.shopItems) {
+    const it = e.item, topY = e.y;
+    ctx.textAlign = 'center';
+    if (it.sold) {
+      ctx.globalAlpha = .45;
+      ctx.fillStyle = '#8a94a6'; ctx.save(); ctx.translate(e.x, topY - 26); ctx.rotate(Math.PI / 4); ctx.fillRect(-8, -8, 16, 16); ctx.restore();
+      ctx.fillStyle = '#ff8a97'; ctx.font = 'bold 14px monospace'; ctx.fillText('SOLD', e.x, topY - 44);
+      ctx.globalAlpha = 1;
+    } else {
+      drawItemIcon(it, e.x, topY - 26);
+      if (near === e) { // full name readable only for the item you're at (prompt bar has details too)
+        ctx.font = 'bold 20px monospace';
+        ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillText(it.title, e.x + 2, topY - 52);
+        ctx.fillStyle = '#f2e9d8'; ctx.fillText(it.title, e.x, topY - 54);
+      }
+      ctx.font = 'bold 18px monospace';
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillText('◈ ' + it.price, e.x + 1, topY + 25);
+      ctx.fillStyle = near === e ? '#ffe1a8' : '#ffb84d'; ctx.fillText('◈ ' + it.price, e.x, topY + 24);
+    }
+    if (near === e) {
+      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2; ctx.globalAlpha = .6 + Math.sin(time * 6) * .3;
+      ctx.beginPath(); ctx.arc(e.x, topY - 26, 24 + Math.sin(time * 5) * 2, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffd166'; ctx.font = '13px serif';
+      ctx.fillText('▼', e.x, topY - 64 + Math.sin(time * 5) * 2);
+    }
+    ctx.textAlign = 'left';
+  }
+}
+function drawItemIcon(it, cx, cy) {
+  ctx.save(); ctx.translate(cx, cy);
+  if (it.kind === 'armor') {
+    ctx.fillStyle = '#9fb4c8'; ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(12, -10); ctx.lineTo(12, 4); ctx.quadraticCurveTo(12, 12, 0, 16); ctx.quadraticCurveTo(-12, 12, -12, 4); ctx.lineTo(-12, -10); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffb84d'; ctx.fillRect(-2, -8, 4, 14); ctx.fillRect(-7, -3, 14, 4);
+  } else if (it.kind === 'weapon') {
+    ctx.rotate(-0.7); ctx.fillStyle = '#dfe9f2'; ctx.fillRect(-3, -18, 6, 28); ctx.fillStyle = '#ffb84d'; ctx.fillRect(-9, 8, 18, 5); ctx.fillStyle = '#6b4a2a'; ctx.fillRect(-2, 13, 4, 10);
+  } else if (it.kind === 'wand') {
+    ctx.rotate(0.6); ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(-4, 14); ctx.lineTo(4, -14); ctx.stroke();
+    ctx.fillStyle = it.wand.color; ctx.beginPath(); ctx.arc(5, -16 - Math.sin(time * 4) * 1.5, 5, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(5, -16, 2, 0, 7); ctx.fill();
+  } else if (it.kind === 'potion-heal' || it.kind === 'potion-shield') {
+    ctx.fillStyle = it.kind === 'potion-heal' ? '#7ee08a' : '#5ec8ff';
+    ctx.fillRect(-7, -6, 14, 17); ctx.fillRect(-3, -13, 6, 8);
+    ctx.fillStyle = '#fff'; ctx.fillRect(-1, -2, 2, 9);
+    if (it.kind === 'potion-shield') ctx.fillRect(-4, 1, 8, 2);
+  } else if (it.kind === 'spell') {
+    const col = SPELLS[it.spell]?.color || '#c9a7ff';
+    ctx.fillStyle = col; ctx.fillRect(-11, -13, 22, 26);
+    ctx.fillStyle = '#f2e9d8'; ctx.fillRect(-8, -9, 16, 18);
+    ctx.fillStyle = col; ctx.font = 'bold 13px serif'; ctx.textAlign = 'center'; ctx.fillText('✦', 0, 4); ctx.textAlign = 'left';
+  } else { // shrine of rest
+    ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(0, 0, 13, 0, 7); ctx.fill();
+    ctx.fillStyle = '#c22e0e'; ctx.fillRect(-2, -8, 4, 16); ctx.fillRect(-8, -2, 16, 4);
+  }
+  ctx.restore();
+}
+
 function drawPickups() {
   for (const p of pickups) {
     if (p.x < cam.x - 20 || p.x > cam.x + viewW() + 20) continue;
@@ -1048,6 +1185,7 @@ function render() {
   const sx = shake ? rr(Math.random, -shake, shake) : 0, sy = shake ? rr(Math.random, -shake, shake) : 0;
   ctx.setTransform(RS * zoom, 0, 0, RS * zoom, (-cam.x + sx) * RS * zoom, (-cam.y + sy) * RS * zoom);
   drawPlatforms();
+  drawShopScene();
   drawPickups();
   for (const e of enemies) if (e.hp > 0) drawEnemy(e);
   drawPlayer();
@@ -1089,8 +1227,8 @@ function frame(now) {
       cam.x = lerp(cam.x, tx, k); cam.y = lerp(cam.y, ty, k * 1.35);
       updateHUD();
     }
-  } else if (state === 'shop') {
-    updateShopPad(); updateFx(dt);
+  } else if (state === 'tinker') {
+    updateTinkerPad(); updateFx(dt);
   } else if (state === 'title' || state === 'dead') {
     updateFx(dt);
     if (floor && player) { // slow ambient pan behind menus

@@ -65,7 +65,7 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
    2–4 spell slots. Spells: Ember Bolt, Fireball (explosive!), Frost Shard
    (slow), Arc Lightning (chains) + modifiers Scatter / Homing / Pierce / Heavy.
    You carry **two** wands; swap with RB/Q.
-4. **Shop between floors** — the portal leads to a safe shop: next-tier
+4. **Shop between floors** — the portal leads to a real cavern shop room: walk to a pedestal, press USE to buy (armour / weapons / wands / potions / spells / shrine heal), talk to **Branna the Keeper** behind the counter to tinker, then take the shaft down. Next-tier
    **armour** (+HP, % reduction), **melee weapons**, fresh **wands**, **potions**
    (LT uses heal, then shield), **spells**, and a shrine heal. **Tinker** there:
    slot any spell you've learned into either wand (Noita-style).

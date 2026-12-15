@@ -35,10 +35,29 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
   while (wy < height) { const h = rand(rng, 190, 330); const w = rand(rng, 80, 270); wallR.push(add(width - w, wy, w, Math.min(h, height - wy), 'wallR')); wy += h; }
   const faceL = y => (wallL.find(sg => y >= sg.y && y < sg.y + sg.h) || wallL[wallL.length - 1]).w;
   const faceR = y => { const sg = wallR.find(sg => y >= sg.y && y < sg.y + sg.h) || wallR[wallR.length - 1]; return sg.x; };
-  // A ridge ledge sticking out of the wall face (protrusion beyond the face).
-  const ridge = (y, side, protrusion, type = 'ridge') =>
-    side === 'L' ? add(faceL(y) - 6, y, protrusion + 6, 30, type)
-                 : add(faceR(y) - protrusion, y, protrusion + 6, 30, type);
+  // A sloped ridge jutting from the wall face: a staircase of chunk rects
+  // whose surface slopes (mostly downhill toward the cave centre, so travel
+  // flows diagonally down the shaft) with small bumps. Returns meta info;
+  // the chunks themselves are the collision solids.
+  const CH = 18;
+  function ridge(y, side, protrusion, type = 'ridge') {
+    const x0 = side === 'L' ? faceL(y) - 6 : faceR(y) - protrusion;
+    const x1 = side === 'L' ? faceL(y) + protrusion : faceR(y) + 6;
+    const drop = rand(rng, 36, 125) * (rng() < 0.78 ? 1 : -0.55); // +ve = tip lower than wall
+    const yWall = y, yTip = y + drop;
+    const meta = {
+      x: Math.round(x0), y: Math.round(y), w: Math.round(x1 - x0), h: 46, type, side,
+      slopeFrom: side === 'L' ? { x: x0, y: yWall } : { x: x0, y: yTip },
+      slopeTo:   side === 'L' ? { x: x1, y: yTip }  : { x: x1, y: yWall },
+    };
+    for (let cx = x0; cx < x1; cx += CH) {
+      const ccx = Math.min(cx + CH / 2, x1);
+      const t = (ccx - x0) / Math.max(1, x1 - x0);
+      const surfY = meta.slopeFrom.y + (meta.slopeTo.y - meta.slopeFrom.y) * t + rand(rng, -2, 5); // bumps
+      add(cx, surfY, CH + 2, 46, 'ridge');
+    }
+    return meta;
+  }
 
   // Flat rocky roof across the top (bottom at y=40) — you can slide along its
   // underside while flying; jagged teeth are drawn decoratively in the renderer.
@@ -46,7 +65,7 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
 
   // Spawn ledge near the top-left wall.
   const spawnPlat = ridge(150, 'L', rand(rng, 460, 540), 'spawn');
-  const spawn = { x: faceL(150) + 50, y: spawnPlat.y - 60 };
+  const spawn = { x: faceL(150) + 50, y: surfaceYAt(spawnPlat, faceL(150) + 50) - 60 };
 
   // Descending chain of wall ridges, mostly alternating sides. You drop (and
   // fly — hold jump) from ridge to ridge; the tips nearly meet mid-cave.
@@ -68,14 +87,15 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
   for (let i = 0; i < alcoveCount; i++) {
     const sd = rng() < 0.5 ? 'L' : 'R', y = rand(rng, 320, height - 300);
     const p = ridge(y, sd, rand(rng, 170, 300));
-    if (rng() < 0.8) chests.push({ x: sd === 'L' ? p.x + p.w - 66 : p.x + 20, y: y - 34, w: 44, h: 34, opened:false, plat:p });
+    const chestX = sd === 'L' ? p.x + p.w - 66 : p.x + 20;
+    if (rng() < 0.8) chests.push({ x: chestX, y: surfaceYAt(p, chestX + 22) - 34, w: 44, h: 34, opened:false, plat:p });
   }
   chests.push({ x: portal.x - 190, y: bottom.y - 34, w: 44, h: 34, opened:false, plat:bottom });
 
   // Lava pools on some mid-chain ridges (not spawn/bottom).
   const lava = [];
   for (const p of chain.slice(2, -1)) {
-    if (rng() < 0.3) lava.push({ x: p.x + rand(rng, 10, Math.max(11, p.w - 95)), y: p.y - 10, w: rand(rng, 60, 100), h: 10 });
+    if (rng() < 0.3) { const lw = rand(rng, 60, 100), lx = p.x + rand(rng, 10, Math.max(11, p.w - 95)); lava.push({ x: lx, y: surfaceYAt(p, lx + lw / 2) - 10, w: lw, h: 10 }); }
   }
 
   // Torches mounted on the wall faces.
@@ -89,12 +109,47 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
   for (let i = 0; i < scale.count; i++) {
     const p = pick(rng, hostPlats);
     const t = p.type === 'bottom' ? rand(rng, 0.15, 0.8) : p.x < 340 ? rand(rng, 0.42, 0.88) : rand(rng, 0.14, 0.58);
+    const sx = p.x + t * p.w;
     const roll = rng();
     const kind = depth >= 2 && roll < 0.22 ? 'spitter' : roll < 0.52 ? 'bat' : 'crawler';
-    spawns.push({ x: p.x + t * p.w, y: p.y, kind, elite: rng() < Math.min(0.35, 0.04 + depth * 0.03), plat:p });
+    spawns.push({ x: sx, y: surfaceYAt(p, sx), kind, elite: rng() < Math.min(0.35, 0.04 + depth * 0.03), plat:p });
   }
 
-  return { depth, seed, width, height, platforms, chain, spawn, portal, chests, lava, torches, spawns };
+  return { depth, seed, width, height, platforms, chain, spawn, spawnMeta: spawnPlat, portal, chests, lava, torches, spawns };
+}
+
+/** Height of a ridge's sloped surface at world x (plain rects: their top). */
+export function surfaceYAt(plat, x) {
+  if (!plat?.slopeFrom) return plat?.y ?? 0;
+  const t = Math.max(0, Math.min(1, (x - plat.slopeFrom.x) / Math.max(1, plat.slopeTo.x - plat.slopeFrom.x)));
+  return plat.slopeFrom.y + (plat.slopeTo.y - plat.slopeFrom.y) * t;
+}
+
+/**
+ * The between-floors shop as a real place: a cosy cavern chamber with a
+ * counter, Branna the keeper behind it, item pedestals, and a descend shaft.
+ * `shopItems` is filled in by the game when stock is generated.
+ */
+export function createShopFloor(depth, seed = (Math.random() * 1e9) | 0) {
+  const width = 1600, height = 720;
+  const platforms = [];
+  const add = (x, y, w, h = 28, type = 'stone') => { const p = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.max(8, Math.round(h)), type }; platforms.push(p); return p; };
+  add(0, -30, width, 70, 'wallC');                 // roof
+  add(0, 0, 90, height, 'wallL');                  // walls
+  add(width - 90, 0, 90, height, 'wallR');
+  const floorRect = add(0, 630, width, 90, 'bottom');
+  add(640, 560, 330, 70, 'counter');               // keeper's counter
+  const pedestalXs = [150, 268, 386, 1000, 1118, 1236, 1354];
+  for (const x of pedestalXs) add(x, 590, 64, 40, 'pedestal');
+  const keeper = { x: 805, y: 630 };               // feet on the floor, behind the counter
+  const shaft = { x: 1450, y: 548, w: 60, h: 82 }; // descend hole at the right end
+  const entry = { x: 36, y: 524, w: 66, h: 106 };  // arch you arrived through (left)
+  return {
+    depth, seed, width, height, platforms, chain: [floorRect],
+    spawn: { x: 120, y: 560 }, portal: entry, entry, keeper, shaft, pedestalXs,
+    chests: [], lava: [], torches: [{ x: 120, y: 170 }, { x: 800, y: 110 }, { x: 1466, y: 170 }],
+    spawns: [], isShop: true, shopItems: [],
+  };
 }
 
 /** Interval gap between two platforms (≤0 means they overlap in x). */
