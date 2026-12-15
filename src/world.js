@@ -22,57 +22,76 @@ const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
 export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
   const rng = mulberry32(seed);
   const scale = depthScale(depth);
-  const width = 1800, height = scale.height;
+  const width = 1600, height = scale.height;
   const platforms = [];
-  const add = (x, y, w, h = 28, type = 'stone') => { const p = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h, type }; platforms.push(p); return p; };
+  const add = (x, y, w, h = 28, type = 'stone') => { const p = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.max(8, Math.round(h)), type }; platforms.push(p); return p; };
 
-  // Spawn ledge (top-left) — always safe.
-  const spawnPlat = add(40, 150, 420, 28, 'spawn');
-  const spawn = { x: 120, y: spawnPlat.y - 60 };
+  // ── Cave walls: stacked segments down both sides. Varying widths carve
+  // indents/notches into the wall face; ridges protrude from the face. ──
+  const wallL = [], wallR = [];
+  let wy = 0;
+  while (wy < height) { const h = rand(rng, 190, 330); wallL.push(add(0, wy, rand(rng, 80, 270), Math.min(h, height - wy), 'wallL')); wy += h; }
+  wy = 0;
+  while (wy < height) { const h = rand(rng, 190, 330); const w = rand(rng, 80, 270); wallR.push(add(width - w, wy, w, Math.min(h, height - wy), 'wallR')); wy += h; }
+  const faceL = y => (wallL.find(sg => y >= sg.y && y < sg.y + sg.h) || wallL[wallL.length - 1]).w;
+  const faceR = y => { const sg = wallR.find(sg => y >= sg.y && y < sg.y + sg.h) || wallR[wallR.length - 1]; return sg.x; };
+  // A ridge ledge sticking out of the wall face (protrusion beyond the face).
+  const ridge = (y, side, protrusion, type = 'ridge') =>
+    side === 'L' ? add(faceL(y) - 6, y, protrusion + 6, 30, type)
+                 : add(faceR(y) - protrusion, y, protrusion + 6, 30, type);
 
-  // Descending chain. Each next platform overlaps (or nearly touches) the
-  // previous one's x-range, so the floor is always traversable.
+  // Flat rocky roof across the top (bottom at y=40) — you can slide along its
+  // underside while flying; jagged teeth are drawn decoratively in the renderer.
+  add(0, -30, width, 70, 'wallC');
+
+  // Spawn ledge near the top-left wall.
+  const spawnPlat = ridge(150, 'L', rand(rng, 460, 540), 'spawn');
+  const spawn = { x: faceL(150) + 50, y: spawnPlat.y - 60 };
+
+  // Descending chain of wall ridges, mostly alternating sides. You drop (and
+  // fly — hold jump) from ridge to ridge; the tips nearly meet mid-cave.
   const chain = [spawnPlat];
-  let cx = 230, cy = spawnPlat.y;
-  while (cy < height - 420) {
-    const w = rand(rng, 240, 380);
-    cx = Math.max(w / 2 + 30, Math.min(width - w / 2 - 30, cx + rand(rng, -260, 260)));
-    cy += rand(rng, 150, 230);
-    chain.push(add(cx - w / 2, cy, w));
+  let cy = 150, side = 'L';
+  while (cy < height - 430) {
+    cy += rand(rng, 150, 225);
+    side = rng() < 0.82 ? (side === 'L' ? 'R' : 'L') : side;
+    chain.push(ridge(cy, side, rand(rng, 520, 680)));
   }
   // Bottom floor + portal.
   const bottom = add(0, height - 90, width, 90, 'bottom');
   chain.push(bottom);
-  const portal = { x: width - 260, y: bottom.y - 96, w: 64, h: 96 };
+  const portal = { x: width - 250, y: bottom.y - 96, w: 64, h: 96 };
 
-  // Side alcoves / detours (greed: chest platforms off the main path).
+  // Treasure ledges: short wall shelves tucked into indents along the shaft.
   const chests = [];
-  const alcoveCount = 3 + Math.floor(height / 800) + Math.floor(rng() * 3); // longer floors hide more treasure
+  const alcoveCount = 3 + Math.floor(height / 800) + Math.floor(rng() * 3);
   for (let i = 0; i < alcoveCount; i++) {
-    const w = rand(rng, 150, 240), x = rand(rng, 30, width - w - 30), y = rand(rng, 300, height - 260);
-    const p = add(x, y, w);
-    if (rng() < 0.75) chests.push({ x: x + w / 2 - 22, y: y - 34, w: 44, h: 34, opened:false, plat:p });
+    const sd = rng() < 0.5 ? 'L' : 'R', y = rand(rng, 320, height - 300);
+    const p = ridge(y, sd, rand(rng, 170, 300));
+    if (rng() < 0.8) chests.push({ x: sd === 'L' ? p.x + p.w - 66 : p.x + 20, y: y - 34, w: 44, h: 34, opened:false, plat:p });
   }
-  // A chest on the bottom floor guards the portal too.
   chests.push({ x: portal.x - 190, y: bottom.y - 34, w: 44, h: 34, opened:false, plat:bottom });
 
-  // Lava pools on some mid-chain platforms (not spawn/bottom).
+  // Lava pools on some mid-chain ridges (not spawn/bottom).
   const lava = [];
   for (const p of chain.slice(2, -1)) {
-    if (rng() < 0.28) lava.push({ x: p.x + rand(rng, 10, Math.max(11, p.w - 90)), y: p.y - 10, w: rand(rng, 60, 100), h: 10 });
+    if (rng() < 0.3) lava.push({ x: p.x + rand(rng, 10, Math.max(11, p.w - 95)), y: p.y - 10, w: rand(rng, 60, 100), h: 10 });
   }
 
-  // Torches / decoration anchors on chain platforms.
-  const torches = chain.filter((_, i) => i % 2 === 0).map(p => ({ x: p.x + rand(rng, 24, Math.max(25, p.w - 24)), y: p.y - 44 }));
+  // Torches mounted on the wall faces.
+  const torches = [];
+  for (const sg of wallL) if (rng() < 0.55) torches.push({ x: sg.w - 14, y: sg.y + rand(rng, 30, Math.max(31, sg.h - 70)) });
+  for (const sg of wallR) if (rng() < 0.55) torches.push({ x: sg.x + 6, y: sg.y + rand(rng, 30, Math.max(31, sg.h - 70)) });
 
-  // Monster spawns: on chain platforms below the spawn ledge.
+  // Monster spawns on chain ridges, out beyond the wall face.
   const spawns = [];
   const hostPlats = chain.slice(1);
   for (let i = 0; i < scale.count; i++) {
     const p = pick(rng, hostPlats);
+    const t = p.type === 'bottom' ? rand(rng, 0.15, 0.8) : p.x < 340 ? rand(rng, 0.42, 0.88) : rand(rng, 0.14, 0.58);
     const roll = rng();
     const kind = depth >= 2 && roll < 0.22 ? 'spitter' : roll < 0.52 ? 'bat' : 'crawler';
-    spawns.push({ x: p.x + rand(rng, 30, Math.max(31, p.w - 30)), y: p.y, kind, elite: rng() < Math.min(0.35, 0.04 + depth * 0.03), plat:p });
+    spawns.push({ x: p.x + t * p.w, y: p.y, kind, elite: rng() < Math.min(0.35, 0.04 + depth * 0.03), plat:p });
   }
 
   return { depth, seed, width, height, platforms, chain, spawn, portal, chests, lava, torches, spawns };

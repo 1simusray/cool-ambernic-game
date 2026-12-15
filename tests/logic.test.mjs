@@ -8,18 +8,22 @@ test('mulberry32 is deterministic', () => {
   for (let i = 0; i < 20; i++) assert.equal(a(), b());
 });
 
-test('floor chain always descends and is traversable (x-overlap)', () => {
+test('cave floor: walls + descending ridge chain is traversable', () => {
   for (const depth of [1, 2, 5, 10]) {
     const f = createFloor(depth, 1234 + depth);
     assert.ok(f.chain.length >= 5, `depth ${depth} chain too short`);
     for (let i = 1; i < f.chain.length; i++) {
       assert.ok(f.chain[i].y > f.chain[i - 1].y, 'chain must go DOWN');
-      assert.ok(xGap(f.chain[i - 1], f.chain[i]) <= 180, `gap too wide at depth ${depth} step ${i}: ${xGap(f.chain[i-1], f.chain[i])}`);
+      const step = f.chain[i].y - f.chain[i - 1].y;
+      assert.ok(f.chain[i].type === 'bottom' ? step <= 460 : step <= 260, `ridge step too tall: ${step}`); // final drop to cave floor is just a fall
+      assert.ok(xGap(f.chain[i - 1], f.chain[i]) <= 480, `ridge tip gap (fly-crossable) at depth ${depth} step ${i}: ${xGap(f.chain[i-1], f.chain[i])}`);
     }
     assert.ok(f.portal.y > f.spawn.y + 500);
     assert.ok(f.chests.length >= 1);
     assert.ok(f.spawns.length > 0);
-    assert.ok(f.height > 0 && f.width === 1800);
+    assert.ok(f.height > 0 && f.width === 1600);
+    assert.ok(f.platforms.filter(p => p.type === 'wallL').length >= 5, 'cave walls missing');
+    assert.ok(f.platforms.filter(p => p.type === 'wallR').length >= 5, 'cave walls missing');
   }
 });
 

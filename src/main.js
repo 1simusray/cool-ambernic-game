@@ -16,7 +16,7 @@ const rr = (rng, lo, hi) => lo + rng() * (hi - lo);
 
 const canvas = $('game'), ctx = canvas.getContext('2d');
 let DPR = 1, VW = 0, VH = 0, zoom = 1, RS = 1;
-const PIXEL = 3; // render at 1/3 resolution, upscaled chunky (CSS pixelated) = pixel-art look
+const PIXEL = 4; // render at 1/4 resolution, upscaled chunky (CSS pixelated) = pixel-art look
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
   RS = DPR / PIXEL;
@@ -38,7 +38,7 @@ function freshPlayer() {
   const second = makeWand(Math.random, 1);
   return {
     x:0, y:0, w:26, h:38, vx:0, vy:0, facing:1, aimAngle:0, onGround:false, coyote:0, jumpBuffer:0,
-    hp:100, maxHp:100, mana:100, maxMana:100, shield:0,
+    hp:100, maxHp:100, mana:100, maxMana:100, shield:0, fly:100,
     dashCd:0, dashT:0, dashDir:1, iframes:0, hurtCd:0, castCd:0, meleeCd:0, noManaSfxT:0,
     wands:[starter, second], wandIndex:0,
     ownedSpells:[...new Set([...starter.spells, ...second.spells])],
@@ -75,6 +75,7 @@ const viewW = () => VW / zoom, viewH = () => VH / zoom;
 
 // ── Input: keyboard / mouse / gamepad / touch ───────────────────────────────
 const keys = new Set(), touchActs = new Set();
+const latch = new Set(); // key-press edges latched on keydown, consumed per-frame (fast taps can't slip between polls)
 const mouse = { x:0, y:0, down:false, seen:false };
 let padPrev = {}, prevInp = {};
 const code = c => keys.has(c);
@@ -84,6 +85,7 @@ window.addEventListener('keydown', e => {
   if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
+  latch.add(e.code);
   if (e.code === 'KeyM') toggleMute();
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (state === 'play') pauseGame(true); else if (state === 'pause') pauseGame(false);
@@ -126,12 +128,12 @@ function readInput() {
     pausePressed: false,
     _pad: pad, _rax: rax, _ray: ray,
     _raw: {
-      jump: code('Space') || code('KeyW') || touchActs.has('jump') || padBtn(pad,0),
-      melee: code('KeyF') || code('KeyX') || touchActs.has('melee') || padBtn(pad,2),
-      dash: code('ShiftLeft') || code('ShiftRight') || code('KeyK') || touchActs.has('dash') || padBtn(pad,1) || padBtn(pad,4),
-      swap: code('KeyQ') || touchActs.has('swap') || padBtn(pad,5) || padBtn(pad,3),
-      potion: code('KeyR') || touchActs.has('potion') || padBtn(pad,6), // LT
-      interact: code('KeyE') || touchActs.has('use') || padBtn(pad,0),
+      jump: code('Space') || code('KeyW') || touchActs.has('jump') || padBtn(pad,0) || latch.has('Space') || latch.has('KeyW'),
+      melee: code('KeyF') || code('KeyX') || touchActs.has('melee') || padBtn(pad,2) || latch.has('KeyF') || latch.has('KeyX'),
+      dash: code('ShiftLeft') || code('ShiftRight') || code('KeyK') || touchActs.has('dash') || padBtn(pad,1) || padBtn(pad,4) || latch.has('ShiftLeft') || latch.has('ShiftRight') || latch.has('KeyK'),
+      swap: code('KeyQ') || touchActs.has('swap') || padBtn(pad,5) || padBtn(pad,3) || latch.has('KeyQ'),
+      potion: code('KeyR') || touchActs.has('potion') || padBtn(pad,6) || latch.has('KeyR'), // LT
+      interact: code('KeyE') || touchActs.has('use') || padBtn(pad,0) || latch.has('KeyE'),
       pause: padBtn(pad,9),
     },
   };
@@ -148,6 +150,7 @@ function finalizeInput(inp) {
   // gamepad A doubles as jump + interact: during play, A near an interactable
   // interacts instead (handled in update via nearInteractable()).
   prevInp = { jump:r.jump, melee:r.melee, dash:r.dash, swap:r.swap, potion:r.potion, interact:r.interact, pause:r.pause };
+  latch.clear();
   return inp;
 }
 
@@ -166,16 +169,26 @@ $('btn-touch').onclick = () => { document.body.classList.toggle('touch'); toast(
 
 // ── Physics helpers ─────────────────────────────────────────────────────────
 function moveAndCollide(e, dt) {
+  // Previous-position-aware resolution so overlapping terrain (wall + ridge
+  // unions) resolves against the face actually entered, not any overlap.
+  const prevX = e.x, prevY = e.y;
   e.x += e.vx * dt;
-  for (const p of floor.platforms) if (overlap(e, p)) { e.x = e.vx > 0 ? p.x - e.w : p.x + p.w; e.vx = 0; }
+  for (const p of floor.platforms) if (overlap(e, p)) {
+    if (e.vx > 0 && prevX + e.w <= p.x + 1) e.x = Math.min(e.x, p.x - e.w);
+    else if (e.vx < 0 && prevX >= p.x + p.w - 1) e.x = Math.max(e.x, p.x + p.w);
+  }
   e.x = clamp(e.x, 0, floor.width - e.w);
   e.y += e.vy * dt;
   e.onGround = false;
+  let landY = Infinity, bonkY = -Infinity, landed = false, bonked = false;
   for (const p of floor.platforms) if (overlap(e, p)) {
-    if (e.vy > 0) { e.y = p.y - e.h; e.onGround = true; }
-    else if (e.vy < 0) e.y = p.y + p.h;
-    e.vy = 0;
+    if (e.vy >= 0 && prevY + e.h <= p.y + 1) { landY = Math.min(landY, p.y - e.h); landed = true; }
+    else if (e.vy <= 0 && prevY >= p.y + p.h - 1) { bonkY = Math.max(bonkY, p.y + p.h); bonked = true; }
   }
+  if (landed) { e.y = landY; e.onGround = true; }
+  if (bonked) e.y = bonkY;
+  if (landed || bonked) e.vy = 0;
+  if (e.y < 0) { e.y = 0; if (e.vy < 0) e.vy = 0; } // cave roof
 }
 function groundBelow(x, y) { // is there platform at/below point (x,y)?
   return floor.platforms.some(p => x >= p.x && x <= p.x + p.w && y >= p.y - 4 && y <= p.y + 40);
@@ -512,10 +525,20 @@ function updatePlayer(dt, inp) {
     const speed = 345;
     p.vx = lerp(p.vx, inp.moveX * speed, p.onGround ? 1 - Math.pow(0.00001, dt) : 1 - Math.pow(0.001, dt));
     if (inp.moveX) p.facing = Math.sign(inp.moveX);
-    p.vy += 1650 * dt;
-    p.vy = Math.min(p.vy, 900);
+    // Noita flight: holding jump in mid-air rises gently, draining stamina.
+    const flying = inp._raw.jump && !p.onGround && p.fly > 0 && p.vy > -235;
+    if (flying) {
+      p.vy = lerp(p.vy, -205, 1 - Math.pow(0.0005, dt));
+      p.fly = Math.max(0, p.fly - 36 * dt);
+      if (Math.random() < dt * 26) particles.push({ x:p.x + 13 + rr(Math.random, -9, 9), y:p.y + p.h + 3, vx:rr(Math.random, -45, 45), vy:rr(Math.random, 30, 95), life:0.35, max:0.35, color:'#bfe9ff', size:2.5, grav:0 });
+      if (Math.random() < dt * 1.6) sfx.swing();
+    } else {
+      p.vy += 1650 * dt;
+      p.vy = Math.min(p.vy, 900);
+    }
   }
   moveAndCollide(p, dt);
+  if (p.onGround) p.fly = Math.min(100, p.fly + 170 * dt); // stamina refills on any solid ground
 
   if (p.castCd <= 0 && inp.castHeld) p.castCd = castWand(inp);
   if (inp.meleePressed && p.meleeCd <= 0) p.meleeCd = meleeAttack();
@@ -724,6 +747,7 @@ function updateHUD() {
   $('hp-text').textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
   $('mana-fill').style.width = clamp(player.mana / player.maxMana * 100, 0, 100) + '%';
   $('mana-text').textContent = `${Math.floor(player.mana)} mana`;
+  $('fly-fill').style.width = clamp(player.fly, 0, 100) + '%';
   $('shield-row').classList.toggle('hidden', player.shield <= 0);
   $('shield-fill').style.width = clamp(player.shield / 80 * 100, 0, 100) + '%';
   $('amber').textContent = `◈ ${player.amber} Amber`;
@@ -763,32 +787,65 @@ function drawBackground() {
       ctx.beginPath(); ctx.moveTo(x, -10); ctx.lineTo(x + spacing * 0.75, -10); ctx.lineTo(x + spacing * (0.3 + hsh * 0.3), h); ctx.closePath(); ctx.fill();
     }
   }
+  // distant cave pillars hanging from far above + drifting rock dust
+  ctx.globalAlpha = 0.32; ctx.fillStyle = pal.far;
+  {
+    const spacing = 380, off = cam.x * 0.5, startI = Math.floor(off / spacing) - 1, count = Math.ceil(viewW() / spacing) + 3;
+    for (let i = startI; i < startI + count; i++) {
+      const h1 = mulberry32(i * 31 + floor.depth * 7)(), h2 = mulberry32(i * 57 + floor.depth * 13)();
+      const x = i * spacing - off, wdt = 44 + h1 * 84, len = VH * (0.22 + h2 * 0.42);
+      ctx.fillRect(x, -6, wdt, len);
+      ctx.beginPath(); ctx.moveTo(x, len - 6); ctx.lineTo(x + wdt, len - 6); ctx.lineTo(x + wdt * (0.35 + h1 * 0.3), len + 34 + h2 * 40); ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 0.16; ctx.fillStyle = '#e9dcff';
+  {
+    const spacing = 54, ox = cam.x * 0.45, oy = cam.y * 0.45;
+    const sx = Math.floor(ox / spacing) - 1, sy = Math.floor(oy / spacing) - 1;
+    const nx = Math.ceil(viewW() / spacing) + 3, ny = Math.ceil(viewH() / spacing) + 3;
+    for (let i = sx; i < sx + nx; i++) for (let j = sy; j < sy + ny; j++) {
+      const h = mulberry32(i * 101 + j * 1009)();
+      if (h < 0.45) continue;
+      ctx.fillRect(i * spacing - ox + h * 30, j * spacing - oy + h * 22, 3, 3);
+    }
+  }
   ctx.globalAlpha = 1;
 }
 function drawPlatforms() {
   const pal = DEPTH_PALETTES[Math.min(DEPTH_PALETTES.length - 1, Math.floor((floor.depth - 1) / 2))];
   for (const p of floor.platforms) {
     if (p.x + p.w < cam.x - 40 || p.x > cam.x + viewW() + 40) continue;
+    const isWall = p.type === 'wallL' || p.type === 'wallR' || p.type === 'wallC';
     ctx.fillStyle = p.type === 'bottom' ? '#2b1c47' : pal.rock;
     ctx.fillRect(p.x, p.y, p.w, p.h);
-    ctx.fillStyle = pal.rockTop; ctx.fillRect(p.x, p.y, p.w, 7);
+    if (isWall) { ctx.fillStyle = 'rgba(0,0,0,.34)'; ctx.fillRect(p.x, p.y, p.w, p.h); } // walls sit deeper in shadow
+    // top surface catches light only where air is above (segments stacked under another are covered)
+    const covered = floor.platforms.some(o => o !== p && Math.abs(o.y + o.h - p.y) <= 2 && o.x < p.x + p.w && o.x + o.w > p.x);
+    if (!covered) { ctx.fillStyle = pal.rockTop; ctx.fillRect(p.x, p.y, p.w, 6); ctx.fillStyle = 'rgba(255,255,255,.20)'; ctx.fillRect(p.x, p.y, p.w, 2); }
+    // cave-wall dressing: strata bands + lit inner face where the wall meets open air
+    if (isWall) {
+      ctx.fillStyle = 'rgba(0,0,0,.20)';
+      for (let sy2 = p.y + 26; sy2 < p.y + p.h - 8; sy2 += 26) ctx.fillRect(p.x, sy2, p.w, 3);
+      ctx.fillStyle = pal.rockTop; ctx.globalAlpha = 0.65;
+      if (p.type === 'wallL') ctx.fillRect(p.x + p.w - 5, p.y, 5, p.h); else ctx.fillRect(p.x, p.y, 5, p.h);
+      ctx.globalAlpha = 1;
+    }
     ctx.fillStyle = 'rgba(0,0,0,.28)';
     const n = Math.floor(p.w / 90);
     for (let i = 0; i < n; i++) { const hsh = mulberry32(p.x * 3 + p.y + i * 97)(); ctx.fillRect(p.x + 14 + i * 90 + hsh * 30, p.y + 13, 18 + hsh * 22, 4); }
     // pixel-art tiles: seams every 16px, speckled stone pixels, dark base row
-    ctx.fillStyle = 'rgba(0,0,0,.22)';
-    for (let tx = p.x + 14; tx < p.x + p.w - 6; tx += 16) ctx.fillRect(tx, p.y + 7, 2, Math.min(11, p.h - 7));
-    const speck = Math.floor(p.w / 44);
+    if (!isWall) { ctx.fillStyle = 'rgba(0,0,0,.22)'; for (let tx = p.x + 14; tx < p.x + p.w - 6; tx += 16) ctx.fillRect(tx, p.y + 7, 2, Math.min(11, p.h - 7)); }
+    const speck = Math.min(70, Math.floor((p.w * p.h) / 1700));
     for (let i = 0; i < speck; i++) {
-      const hsh = mulberry32(p.x * 11 + p.y * 5 + i * 57)();
-      ctx.fillStyle = hsh > 0.5 ? pal.rockTop : 'rgba(0,0,0,.4)'; ctx.globalAlpha = 0.55;
-      ctx.fillRect(p.x + 8 + i * 44 + hsh * 26, p.y + 12 + Math.floor(hsh * 83) % Math.max(4, p.h - 16), 5, 4);
+      const h1 = mulberry32(p.x * 11 + p.y * 5 + i * 57)(), h2 = mulberry32(p.x * 3 + i * 91 + p.y)();
+      ctx.fillStyle = h1 > 0.5 ? pal.rockTop : 'rgba(0,0,0,.4)'; ctx.globalAlpha = 0.55;
+      ctx.fillRect(p.x + 6 + h1 * Math.max(4, p.w - 12), p.y + 9 + h2 * Math.max(4, p.h - 18), 5, 4);
     }
     ctx.globalAlpha = 1;
     ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(p.x, p.y + p.h - 5, p.w, 5);
     // glowing crystal cluster growing off some platforms
     const ch = mulberry32(p.x * 7 + p.y * 13)();
-    if (ch > 0.42 && p.type !== 'bottom' && p.w > 150) {
+    if (ch > 0.42 && !isWall && p.type !== 'bottom' && p.w > 150) {
       const cxp = p.x + 24 + ch * (p.w - 48);
       const cols = ['#5eead4', '#c9a7ff', '#8be9ff', '#ffb84d'];
       const col = cols[Math.floor(mulberry32(p.x + p.y)() * 4)];
@@ -801,6 +858,14 @@ function drawPlatforms() {
       ctx.globalAlpha = 1;
     }
     if (p.type === 'spawn') { ctx.fillStyle = '#ffd166'; ctx.font = '11px monospace'; ctx.fillText('▼ DESCEND ▼', p.x + 12, p.y - 8); }
+    // decorative stalactite teeth hanging from the flat cave roof (visual only)
+    if (p.type === 'wallC') {
+      ctx.fillStyle = pal.rock;
+      for (let tx = p.x + 10; tx < p.x + p.w - 20; tx += 64) {
+        const th = 14 + mulberry32(tx * 3 + floor.depth)() * 30;
+        ctx.beginPath(); ctx.moveTo(tx, p.y + p.h); ctx.lineTo(tx + 22, p.y + p.h); ctx.lineTo(tx + 11, p.y + p.h + th); ctx.closePath(); ctx.fill();
+      }
+    }
   }
   // lava
   for (const l of floor.lava) {

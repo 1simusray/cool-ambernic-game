@@ -41,7 +41,7 @@ Fully playable with **D-pad + triggers alone** — aiming is automatic
 | Action | Gamepad | Keyboard / mouse | Touch |
 |---|---|---|---|
 | Move | Left stick / **D-pad** | A D / ← → | Virtual D-pad |
-| Jump | A (Cross) | Space / W / ↑ | JUMP |
+| Jump · **fly (hold mid-air)** | A (hold) | Space / W (hold) | JUMP (hold) |
 | **Cast wand** | **RT** | Mouse hold / J | CAST |
 | Melee weapon | X | F | ATK |
 | Swap wand (×2) | RB or Y | Q | SWAP |
@@ -55,7 +55,8 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
 
 ## How it plays
 
-1. **Descend** — a guaranteed-traversable chain of cavern platforms drops to a
+1. **Descend** — a guaranteed-traversable chain of ridges jutting from the
+   walls of a massive cavern drops to a
    portal at the bottom. Greedy side-alcoves hide chests (amber, potions,
    wands, spells).
 2. **Fight** — Crawlers patrol & hop at you, Gloom Bats dive, Spitter Maws
