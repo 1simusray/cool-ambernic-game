@@ -101,6 +101,13 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
 
   if (rng() < 0.65) lava.push({ x: rand(rng, 240, 620), y: bottom.y - 10, w: rand(rng, 120, 220), h: 10 }); // boss-floor pool
 
+  // Powder barrels: volatile defence on some ridges (and sometimes the boss floor, boss-side clear)
+  const barrels = [];
+  for (const rp of chain.slice(1, -1)) {
+    if (rng() < 0.38) { const bx = rp.x + rand(rng, 40, Math.max(41, rp.w - 70)); barrels.push(add(bx, surfaceYAt(rp, bx + 13) - 34, 26, 34, 'barrel')); }
+  }
+  if (rng() < 0.7) { const bx = rand(rng, 700, 880); barrels.push(add(bx, bottom.y - 34, 26, 34, 'barrel')); }
+
   // Torches mounted on the wall faces.
   const torches = [];
   for (const sg of wallL) if (rng() < 0.55) torches.push({ x: sg.w - 14, y: sg.y + rand(rng, 30, Math.max(31, sg.h - 70)) });
@@ -114,12 +121,12 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
     const t = p.type === 'bottom' ? rand(rng, 0.15, 0.8) : p.x < 340 ? rand(rng, 0.42, 0.88) : rand(rng, 0.14, 0.58);
     const sx = p.x + t * p.w;
     const roll = rng();
-    const kind = depth >= 2 && roll < 0.22 ? 'spitter' : roll < 0.52 ? 'bat' : 'crawler';
+    const kind = depth >= 2 && roll < 0.18 ? 'spitter' : roll < 0.38 ? 'bat' : roll < 0.58 ? 'hopper' : 'crawler';
     spawns.push({ x: sx, y: surfaceYAt(p, sx), kind, elite: rng() < Math.min(0.35, 0.04 + depth * 0.03), plat:p });
   }
 
   const boss = { x: portal.x - 360, y: bottom.y, type: bossForDepth(depth).id }; // guards the portal
-  return { depth, seed, width, height, platforms, chain, spawn, spawnMeta: spawnPlat, portal, boss, chests, lava, torches, spawns };
+  return { depth, seed, width, height, platforms, chain, spawn, spawnMeta: spawnPlat, portal, boss, barrels, chests, lava, torches, spawns };
 }
 
 /** Height of a ridge's sloped surface at world x (plain rects: their top). */
@@ -153,7 +160,7 @@ export function createShopFloor(depth, seed = (Math.random() * 1e9) | 0) {
     depth, seed, width, height, platforms, chain: [floorRect],
     spawn: { x: 120, y: 560 }, portal: entry, entry, keeper, shaft, pedestalXs,
     chests: [], lava: [], torches: [{ x: 120, y: 170 }, { x: 800, y: 110 }, { x: 1466, y: 170 }],
-    spawns: [], isShop: true, shopItems: [],
+    spawns: [], barrels: [], isShop: true, shopItems: [],
   };
 }
 

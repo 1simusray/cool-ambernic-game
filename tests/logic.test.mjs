@@ -182,3 +182,17 @@ test('boss mana roll is a fair 50/50; ordinary monsters hit a little harder', ()
   assert.equal(ENEMIES.bat.damage, 10);
   assert.equal(ENEMIES.spitter.damage, 15);
 });
+
+test('hopper imps exist and barrels are placed in the world', () => {
+  assert.equal(ENEMIES.hopper.name, 'Crackle Imp');
+  assert.ok(ENEMIES.hopper.hp < ENEMIES.crawler.hp);
+  let hoppers = 0, barrels = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const f = createFloor(2, seed * 77);
+    hoppers += f.spawns.filter(x => x.kind === 'hopper').length;
+    barrels += f.barrels.length;
+    for (const b of f.barrels) assert.ok(f.platforms.includes(b), 'barrel rect must be a platform');
+  }
+  assert.ok(hoppers > 3, `expected some hoppers, got ${hoppers}`);
+  assert.ok(barrels > 5, `expected some barrels, got ${barrels}`);
+});

@@ -35,6 +35,7 @@ export const ENEMIES = {
   crawler: { kind:'crawler', name:'Cave Crawler', hp:26, damage:13, speed:95,  w:34, h:24, amber:[3,7],   color:'#7ee08a' },
   bat:     { kind:'bat',     name:'Gloom Bat',    hp:18, damage:10,  speed:130, w:32, h:24, amber:[2,6],   color:'#b388ff' },
   spitter: { kind:'spitter', name:'Spitter Maw',  hp:34, damage:15, speed:0,   w:32, h:36, amber:[5,10],  color:'#ffb84d' },
+  hopper:  { kind:'hopper',  name:'Crackle Imp',  hp:15, damage:9,  speed:215, w:26, h:22, amber:[2,5],   color:'#e8e34d' },
 };
 
 const WAND_PREFIX = ['Amber','Gloam','Ember','Frost','Storm','Vine','Dusk','Runed','Hollow','Star'];

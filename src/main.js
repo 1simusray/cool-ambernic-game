@@ -35,7 +35,7 @@ let floor = null, enemies = [], projectiles = [], particles = [], pickups = [], 
 let cam = { x: 0, y: 0 }, shake = 0, time = 0;
 const screenTexts = []; // world-space text queued for the full-res pass
 let viewShake = { x: 0, y: 0 };
-let player = null, runStats = null, boss = null;
+let player = null, runStats = null, boss = null, barrels = [];
 let frank = null;
 
 function freshPlayer() {
@@ -93,6 +93,7 @@ function loadFloor(depth, shopFloor = false) {
   pickups = floor.chests.map(c => ({ ...c, kind:'chest' })); // chests live in pickups list too? no — kept separate below
   pickups = [];
   if (shopFloor) { lavaGrid = null; lavaSet.clear(); } else initLava();
+  barrels = (floor.barrels || []).map(r => ({ x: r.x, y: r.y, w: r.w, h: r.h, vx: 0, vy: 0, rect: r, fuse: -1, t: Math.random() * 10, dead: false }));
   player.x = floor.spawn.x; player.y = floor.spawn.y; player.vx = 0; player.vy = 0; player.facing = 1;
   cam.x = clamp(player.x - viewW() / 2, 0, Math.max(0, floor.width - viewW()));
   cam.y = clamp(player.y - viewH() / 2, 0, Math.max(0, floor.height - viewH()));
@@ -329,6 +330,7 @@ function meleeAttack() {
   let hitAny = false;
   for (const e of enemies) if (e.hp > 0 && overlap(box, e)) { damageEnemy(e, dmg, player.facing * 260); hitAny = true; }
   if (damageTerrain(cx, cy, 5, 26)) hitAny = true; // sword bites stone as well
+  for (const b of barrels) if (!b.dead && overlap(box, b)) { triggerBarrel(b, 0.1); hitAny = true; }
   sfx.swing();
   for (let i = 0; i < 6; i++) particles.push({ x:cx + rr(Math.random,-24,24), y:cy + rr(Math.random,-26,26), vx:player.facing * rr(Math.random,80,220), vy:rr(Math.random,-60,60), life:0.25, max:0.25, color:'#fff', size:2.5, grav:0 });
   return hitAny ? 0.32 : 0.28;
@@ -405,6 +407,7 @@ function explode(x, y, radius, dmg, hostile) {
   shake = Math.max(shake, 7); sfx.boom();
   particles.push({ ring:true, x, y, r:radius, life:0.3, max:0.3, vx:0, vy:0, grav:0, color:'#ffb84d', size:3 });
   if (!hostile) damageTerrain(x, y, clamp(dmg * 0.45, 8, 18) * 0.25, Math.round(radius * 0.3) + 4); // crater — Fireball vs terrain: 75% shallower, tighter bite (enemy damage unchanged)
+  for (const b of barrels) if (!b.dead && Math.hypot((b.x + b.w / 2) - x, (b.y + b.h / 2) - y) < radius + 28) triggerBarrel(b, 0.16);
   if (!hostile) {
     for (const e of enemies) if (e.hp > 0) {
       const d = Math.hypot((e.x+e.w/2)-x, (e.y+e.h/2)-y);
@@ -498,7 +501,43 @@ function updateEnemy(e, dt) {
     if (e.awake && e.hp > 0 && overlap(player, e)) damagePlayer(e.damage, ecx);
     return;
   }
-  if (e.kind === 'crawler') {
+  if (e.kind === 'hopper') {
+    // Crackle Imp: relentless bouncing — hops toward you, steers mid-air, lands, hops again.
+    e.vy += 1650 * dt;
+    const wasGround = e.onGround;
+    if (wasGround) {
+      e.hopT = (e.hopT ?? 0) - dt;
+      e.vx = lerp(e.vx, 0, 1 - Math.pow(0.0001, dt));
+      if (e.hopT <= 0) {
+        e.hopT = rr(Math.random, 0.2, 0.5);
+        if (d < 460) e.dir = Math.sign(pcx - ecx) || e.dir;
+        else if (Math.random() < 0.3) e.dir *= -1;
+        e.vy = -rr(Math.random, 680, 880);
+        e.vx = e.dir * rr(Math.random, 150, 310) * slowMul;
+        burst(e.x + e.w / 2, e.y + e.h, 4, '#e8e34d', 110, .25, 2);
+      }
+    } else {
+      e.vx = lerp(e.vx, e.dir * e.speed * slowMul, dt * 1.4); // eager mid-air steering
+    }
+    moveAndCollide(e, dt);
+    if (e.onGround && !wasGround) burst(e.x + e.w / 2, e.y + e.h, 3, '#b9a888', 90, .25, 2); // landing dust
+  } else if (e.kind === 'hopper') {
+    const cx = e.x + e.w / 2, by = e.y + e.h;
+    const stretch = e.onGround ? 0.82 : 1.22; // squash on landing, stretch mid-hop
+    ctx.save(); ctx.translate(cx, by); ctx.scale(1, stretch);
+    ctx.fillStyle = f ? '#ffffff' : e.color;
+    ctx.beginPath(); ctx.ellipse(0, -e.h / 2, e.w / 2, e.h / 2, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = f ? '#fff' : '#8a7a1e'; ctx.lineWidth = 2;
+    for (const sgn of [-1, 1]) { const wob = Math.sin(e.t * 9 + sgn) * 2; ctx.beginPath(); ctx.moveTo(sgn * 5, -e.h + 3); ctx.lineTo(sgn * 10 + wob, -e.h - 6); ctx.stroke(); }
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath(); ctx.arc(-10 + Math.sin(e.t * 9) * 2, -e.h - 7, 2.2, 0, 7); ctx.arc(10 + Math.sin(e.t * 9 - 1) * 2, -e.h - 7, 2.2, 0, 7); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx + e.dir * 4, e.y + e.h * 0.45, 6, 0, 7); ctx.fill();
+    ctx.fillStyle = '#120c1e'; ctx.beginPath(); ctx.arc(cx + e.dir * 6, e.y + e.h * 0.45, 3, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ff5a6e'; ctx.beginPath(); ctx.arc(cx + e.dir * 6, e.y + e.h * 0.45, 1.4, 0, 7); ctx.fill();
+    ctx.strokeStyle = f ? '#fff' : '#8a7a1e'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(e.x + 5, by); ctx.lineTo(e.x + 2, by + 3); ctx.moveTo(e.x + e.w - 5, by); ctx.lineTo(e.x + e.w - 2, by + 3); ctx.stroke();
+  } else if (e.kind === 'crawler') {
     e.vy += 1400 * dt;
     let want = 0;
     if (d < 340 && Math.abs(pcy - ecy) < 120) want = Math.sign(pcx - ecx) * e.speed * slowMul * 1.25;
@@ -549,10 +588,12 @@ function updateProjectiles(dt) {
     p.x += p.vx * dt; p.y += p.vy * dt;
     if (Math.random() < 0.5) particles.push({ x:p.x, y:p.y, vx:rr(Math.random,-30,30), vy:rr(Math.random,-30,30), life:0.3, max:0.3, color:p.color, size:p.r * 0.8, grav:0 });
     // solid hit
-    const hitSolid = floor.platforms.some(pl => p.x > pl.x - p.r && p.x < pl.x + pl.w + p.r && p.y > pl.y - p.r && p.y < pl.y + pl.h + p.r);
+    const hitPlat = floor.platforms.find(pl => p.x > pl.x - p.r && p.x < pl.x + pl.w + p.r && p.y > pl.y - p.r && p.y < pl.y + pl.h + p.r);
+    const hitBarrel = barrels.find(b => !b.dead && p.x > b.x - p.r && p.x < b.x + b.w + p.r && p.y > b.y - p.r && p.y < b.y + b.h + p.r);
+    const hitSolid = !!hitPlat;
     if (hitSolid || p.x < 0 || p.x > floor.width || p.y > floor.height + 80) {
       if (p.explosive) explode(p.x, p.y, p.explosive, p.dmg, p.hostile);
-      else { burst(p.x, p.y, 5, p.color, 140, .3, 2.5); if (!p.hostile) { if (p.digDepth) damageTerrain(p.x, p.y, p.digDepth, 80); else damageTerrain(p.x, p.y, clamp(p.dmg * 0.35, 3, 9), 9); } }
+      else { burst(p.x, p.y, 5, p.color, 140, .3, 2.5); if (hitBarrel) triggerBarrel(hitBarrel, 0.12); else if (!p.hostile) { if (p.digDepth) damageTerrain(p.x, p.y, p.digDepth, 80); else damageTerrain(p.x, p.y, clamp(p.dmg * 0.35, 3, 9), 9); } }
       p.life = 0; continue;
     }
     if (p.hostile) {
@@ -783,6 +824,69 @@ function drawLava() {
     ctx.fillStyle = surf ? '#ff8a2e' : '#d94f16';
     ctx.fillRect(x, y, CELL, CELL);
     if (surf) { ctx.fillStyle = '#ffd166'; ctx.fillRect(x, y, CELL, 4); }
+  }
+}
+
+// ── Powder barrels: explode on contact (spell, blade, body, or a hard fall).
+// Blast carves ~3x the terrain of a classic Fireball and chains to neighbours. ──
+function triggerBarrel(b, fuse = 0.3) { if (b && !b.dead && b.fuse < 0) b.fuse = fuse; }
+function triggerBarrelByRect(rect, fuse = 0.15) { const b = barrels.find(x => x.rect === rect); if (b) triggerBarrel(b, fuse); }
+function explodeBarrel(b) {
+  const x = b.x + b.w / 2, y = b.y + b.h / 2, R = 165;
+  b.dead = true; b.rect.dead = true;
+  burst(x, y, 44, '#ff8a2e', 460, .8, 5); burst(x, y, 26, '#ffd166', 340, .6, 4); burst(x, y, 20, '#9a8a7a', 240, 1, 4);
+  particles.push({ ring: true, x, y, r: R * 0.8, life: .35, max: .35, vx: 0, vy: 0, grav: 0, color: '#ffb84d', size: 3 });
+  shake = Math.max(shake, 14); sfx.boom();
+  damageTerrain(x, y, 40, 150); // ~3x the classic (pre-nerf) Fireball crater depth
+  for (const e of enemies) {
+    if (e.hp <= 0) continue;
+    const d = Math.hypot((e.x + e.w / 2) - x, (e.y + e.h / 2) - y);
+    if (d < R + e.w / 2) damageEnemy(e, 95 * Math.max(0.25, 1 - d / (R + e.w)), ((e.x + e.w / 2) - x) * 3);
+  }
+  const pd = Math.hypot((player.x + 13) - x, (player.y + 19) - y);
+  if (pd < R) damagePlayer(38 * (1 - pd / R) + 6, x);
+  for (const ob of barrels) {
+    if (ob !== b && !ob.dead && Math.hypot((ob.x + ob.w / 2) - x, (ob.y + ob.h / 2) - y) < R + 40) triggerBarrel(ob, 0.14 + Math.random() * 0.22);
+  }
+}
+function updateBarrels(dt) {
+  for (const b of barrels) {
+    if (b.dead) continue;
+    b.t += dt;
+    const idx = floor.platforms.indexOf(b.rect);
+    if (idx >= 0) floor.platforms.splice(idx, 1); // don't collide with itself
+    const ent = { x: b.x, y: b.y, w: b.w, h: b.h, vx: 0, vy: b.vy, onGround: false };
+    ent.vy = Math.min(900, ent.vy + 1600 * dt);
+    const fallV = ent.vy;
+    moveAndCollide(ent, dt);
+    b.x = ent.x; b.y = ent.y; b.vy = ent.vy;
+    b.rect.x = b.x; b.rect.y = b.y;
+    floor.platforms.push(b.rect);
+    if (ent.onGround && fallV > 540) triggerBarrel(b, 0.14); // slammed down hard
+    if (b.fuse < 0 && (overlap(player, b) || enemies.some(e => e.hp > 0 && overlap(e, b)))) triggerBarrel(b, 0.35);
+    if (b.fuse >= 0) {
+      b.fuse -= dt;
+      if (Math.random() < dt * 40) particles.push({ x: b.x + b.w / 2, y: b.y - 2, vx: rr(Math.random, -60, 60), vy: rr(Math.random, -150, -40), life: .3, max: .3, color: '#ffb84d', size: 2, grav: 200 });
+      if (b.fuse <= 0) explodeBarrel(b);
+    }
+  }
+  if (barrels.some(b => b.dead)) {
+    barrels = barrels.filter(b => !b.dead);
+    floor.platforms = floor.platforms.filter(p2 => !p2.dead);
+    solidDirty = true;
+  }
+}
+function drawBarrels() {
+  for (const b of barrels) {
+    if (b.dead || b.x + b.w < cam.x - 30 || b.x > cam.x + viewW() + 30) continue;
+    const lit = b.fuse >= 0;
+    const flash = lit && Math.floor(time * 18) % 2 === 0;
+    ctx.fillStyle = flash ? '#ff5a3d' : '#8a5a2b';
+    ctx.fillRect(b.x + 2, b.y + 3, b.w - 4, b.h - 3);
+    ctx.fillStyle = '#4a2f16'; ctx.fillRect(b.x, b.y + 11, b.w, 3); ctx.fillRect(b.x, b.y + b.h - 13, b.w, 3);
+    ctx.fillStyle = flash ? '#ffd166' : '#c22e0e'; ctx.fillRect(b.x + 2, b.y + 4, b.w - 4, 5); // warning band
+    ctx.fillStyle = '#e8d9b0'; ctx.fillRect(b.x + b.w / 2 - 1, b.y - 3, 2, 6); // fuse stub
+    if (lit) { ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(b.x + b.w / 2, b.y - 4, 3 + Math.sin(time * 30) * 1.2, 0, 7); ctx.fill(); }
   }
 }
 
@@ -1624,6 +1728,7 @@ function render() {
   viewShake = { x: sx, y: sy };
   ctx.setTransform(RS * zoom, 0, 0, RS * zoom, (-cam.x + sx) * RS * zoom, (-cam.y + sy) * RS * zoom);
   drawPlatforms();
+  drawBarrels();
   drawShopScene();
   drawPickups();
   for (const e of enemies) if (e.hp > 0) drawEnemy(e);
@@ -1666,6 +1771,7 @@ function frame(now) {
       updateProjectiles(dt);
       updatePickups(dt);
       updateLava(dt);
+      updateBarrels(dt);
       updateFx(dt);
       // camera follow (no x overshoot beyond walls)
       const tx = clamp(player.x + player.w/2 - viewW()/2, 0, Math.max(0, floor.width - viewW()));
@@ -1701,6 +1807,7 @@ window.__ambernic = {
   get boss() { return boss; },
   get enemies() { return enemies; },
   get groundLoot() { return groundLoot; },
+  get barrels() { return barrels; },
   lavaInfo() { if (!lavaGrid) return null; let mn = 1e9, mx = -1; for (const i of lavaSet) { const r = (i / lavaCols) | 0; mn = Math.min(mn, r); mx = Math.max(mx, r); } return { count: lavaSet.size, minRow: mn, maxRow: mx }; },
   lavaCells() { return lavaGrid ? [...lavaSet].map(i => [i % lavaCols, (i / lavaCols) | 0]) : []; },
 };
