@@ -73,7 +73,7 @@ jobs:
             -H "Authorization: Bearer $PAGES_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/1simusray/1simusray.github.io/actions/workflows/deploy.yml/dispatches \
+            https://api.github.com/repos/1simusray/1simusray.github.io/actions/workflows/pages.yml/dispatches \
             -d '{"ref":"main"}')
           echo "GitHub replied HTTP $status"
           cat "$response"; echo
