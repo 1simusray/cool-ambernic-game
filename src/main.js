@@ -15,14 +15,16 @@ const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 const rr = (rng, lo, hi) => lo + rng() * (hi - lo);
 
-const canvas = $('game'), ctx = canvas.getContext('2d');
+const canvas = $('game'), mctx = canvas.getContext('2d'); // display canvas (full res, for crisp text)
+const worldCanvas = document.createElement('canvas'), ctx = worldCanvas.getContext('2d'); // low-res pixel world
 let DPR = 1, VW = 0, VH = 0, zoom = 1, RS = 1;
 const PIXEL = 4; // render at 1/4 resolution, upscaled chunky (CSS pixelated) = pixel-art look
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
   RS = DPR / PIXEL;
   VW = window.innerWidth; VH = window.innerHeight;
-  canvas.width = Math.ceil(VW * RS); canvas.height = Math.ceil(VH * RS);
+  canvas.width = Math.ceil(VW * DPR); canvas.height = Math.ceil(VH * DPR);
+  worldCanvas.width = Math.ceil(VW * RS); worldCanvas.height = Math.ceil(VH * RS);
   zoom = clamp(VW / 960, 0.52, 1.15);
 }
 window.addEventListener('resize', resize); resize();
@@ -31,6 +33,8 @@ window.addEventListener('resize', resize); resize();
 let state = 'title'; // title | play | tinker | pause | dead
 let floor = null, enemies = [], projectiles = [], particles = [], pickups = [], texts = [];
 let cam = { x: 0, y: 0 }, shake = 0, time = 0;
+const screenTexts = []; // world-space text queued for the full-res pass
+let viewShake = { x: 0, y: 0 };
 let player = null, runStats = null, boss = null;
 let tinker = null;
 
@@ -1001,7 +1005,7 @@ function drawPlatforms() {
       }
     }
   }
-  if (floor.spawnMeta && !floor.isShop) { const sm = floor.spawnMeta; ctx.fillStyle = '#ffd166'; ctx.font = '11px monospace'; ctx.fillText('▼ DESCEND ▼', sm.slopeFrom.x + 36, sm.slopeFrom.y - 10); }
+  if (floor.spawnMeta && !floor.isShop) { const sm = floor.spawnMeta; screenTexts.push({ wx: sm.slopeFrom.x + 36, wy: sm.slopeFrom.y - 10, txt: '▼ DESCEND ▼', size: 12, color: '#ffd166', bold: true, align: 'left' }); }
   // lava
   for (const l of floor.lava) {
     if (l.x + l.w < cam.x || l.x > cam.x + viewW()) continue;
@@ -1040,8 +1044,8 @@ function drawPlatforms() {
       ctx.strokeStyle = ['#c9a7ff','#8be9ff','#ffb84d'][i]; ctx.lineWidth = 3; ctx.globalAlpha = 0.85 - i * 0.2;
       ctx.beginPath(); ctx.ellipse(cx, cy, 22 + i * 9 + Math.sin(time * 3 + i) * 3, 34 + i * 11, Math.sin(time + i) * 0.16, 0, 7); ctx.stroke();
     }
-    ctx.globalAlpha = 1; ctx.fillStyle = '#e9dcff'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
-    ctx.fillText(floor.isShop ? '« ARRIVAL' : 'SHOP ↓', cx, po.y - 14); ctx.textAlign = 'left';
+    ctx.globalAlpha = 1;
+    screenTexts.push({ wx: cx, wy: po.y - 14, txt: floor.isShop ? '« ARRIVAL' : 'SHOP ↓', size: 13, color: '#e9dcff', bold: true });
   }
 }
 function drawShopScene() {
@@ -1071,8 +1075,7 @@ function drawShopScene() {
     ctx.beginPath(); ctx.moveTo(sh.x + 14, cy2); ctx.lineTo(sh.x + sh.w / 2, cy2 + 12); ctx.lineTo(sh.x + sh.w - 14, cy2); ctx.lineTo(sh.x + sh.w - 14, cy2 + 5); ctx.lineTo(sh.x + sh.w / 2, cy2 + 17); ctx.lineTo(sh.x + 14, cy2 + 5); ctx.closePath(); ctx.fill();
   }
   ctx.fillStyle = '#6b4a2a'; ctx.fillRect(sh.x - 26, sh.y - 30, sh.w + 52, 26);
-  ctx.fillStyle = '#ffe1a8'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
-  ctx.fillText('DESCEND ▼', sh.x + sh.w / 2, sh.y - 12); ctx.textAlign = 'left';
+  screenTexts.push({ wx: sh.x + sh.w / 2, wy: sh.y - 12, txt: 'DESCEND ▼', size: 13, color: '#ffe1a8', bold: true });
 
   // Branna the keeper — torso/head/hat above the counter line (legs hidden behind it)
   const bob = Math.sin(time * 2) * 1.5;
@@ -1090,13 +1093,8 @@ function drawShopScene() {
   ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(21, -16); ctx.lineTo(29, -30); ctx.stroke(); // her wand
   ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(30, -32, 3 + Math.sin(time * 5) * .8, 0, 7); ctx.fill();
   ctx.restore();
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.font = 'bold 20px monospace';
-  ctx.fillText('Branna the Keeper', k.x + 1, cTop - 86 + bob + 1);
-  ctx.fillStyle = '#ffe1a8';
-  ctx.fillText('Branna the Keeper', k.x, cTop - 86 + bob);
-  if (nearKeeper()) { ctx.fillStyle = '#ffd166'; ctx.font = '15px serif'; ctx.fillText('▼', k.x, cTop - 100 + bob + Math.sin(time * 5) * 2); }
-  ctx.textAlign = 'left';
+  screenTexts.push({ wx: k.x, wy: cTop - 86 + bob, txt: 'Branna the Keeper', size: 20, color: '#ffe1a8', bold: true });
+  if (nearKeeper()) screenTexts.push({ wx: k.x, wy: cTop - 102 + bob + Math.sin(time * 5) * 2, txt: '▼', size: 16, color: '#ffd166', bold: true });
 
   // counter front
   const c = floor.platforms.find(p2 => p2.type === 'counter');
@@ -1106,8 +1104,7 @@ function drawShopScene() {
     ctx.fillStyle = 'rgba(0,0,0,.35)';
     for (let px = c.x + 52; px < c.x + c.w - 10; px += 55) ctx.fillRect(px, c.y + 14, 4, c.h - 20);
     ctx.fillStyle = '#4a3521'; ctx.fillRect(c.x + c.w / 2 - 46, c.y + 26, 92, 24);
-    ctx.fillStyle = '#ffb84d'; ctx.font = 'bold 13px monospace'; ctx.textAlign = 'center';
-    ctx.fillText('◈ SHOP', c.x + c.w / 2, c.y + 43); ctx.textAlign = 'left';
+    screenTexts.push({ wx: c.x + c.w / 2, wy: c.y + 43, txt: '◈ SHOP', size: 14, color: '#ffb84d', bold: true });
   }
 
   // wares displayed on their pedestals
@@ -1118,24 +1115,17 @@ function drawShopScene() {
     if (it.sold) {
       ctx.globalAlpha = .45;
       ctx.fillStyle = '#8a94a6'; ctx.save(); ctx.translate(e.x, topY - 26); ctx.rotate(Math.PI / 4); ctx.fillRect(-8, -8, 16, 16); ctx.restore();
-      ctx.fillStyle = '#ff8a97'; ctx.font = 'bold 14px monospace'; ctx.fillText('SOLD', e.x, topY - 44);
+      screenTexts.push({ wx: e.x, wy: topY - 44, txt: 'SOLD', size: 15, color: '#ff8a97', bold: true });
       ctx.globalAlpha = 1;
     } else {
       drawItemIcon(it, e.x, topY - 26);
-      if (near === e) { // full name readable only for the item you're at (prompt bar has details too)
-        ctx.font = 'bold 20px monospace';
-        ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillText(it.title, e.x + 2, topY - 52);
-        ctx.fillStyle = '#f2e9d8'; ctx.fillText(it.title, e.x, topY - 54);
-      }
-      ctx.font = 'bold 18px monospace';
-      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillText('◈ ' + it.price, e.x + 1, topY + 25);
-      ctx.fillStyle = near === e ? '#ffe1a8' : '#ffb84d'; ctx.fillText('◈ ' + it.price, e.x, topY + 24);
+      if (near === e) screenTexts.push({ wx: e.x, wy: topY - 54, txt: it.title, size: 20, color: '#f2e9d8', bold: true }); // name for the item you're at (prompt bar has details too)
+      screenTexts.push({ wx: e.x, wy: topY + 24, txt: '◈ ' + it.price, size: 17, color: near === e ? '#ffe1a8' : '#ffb84d', bold: true });
     }
     if (near === e) {
       ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2; ctx.globalAlpha = .6 + Math.sin(time * 6) * .3;
       ctx.beginPath(); ctx.arc(e.x, topY - 26, 24 + Math.sin(time * 5) * 2, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
-      ctx.fillStyle = '#ffd166'; ctx.font = '13px serif';
-      ctx.fillText('▼', e.x, topY - 64 + Math.sin(time * 5) * 2);
+      screenTexts.push({ wx: e.x, wy: topY - 72 + Math.sin(time * 5) * 2, txt: '▼', size: 16, color: '#ffd166', bold: true });
     }
     ctx.textAlign = 'left';
   }
@@ -1198,9 +1188,7 @@ function drawPickups() {
       ctx.fillStyle = '#e8d9b0'; ctx.fillRect(l.x + 6, l.y + 8 + bob, 20, 22); ctx.fillStyle = '#8be9ff'; ctx.fillRect(l.x + 6, l.y + 8 + bob, 20, 5);
       ctx.fillStyle = '#6b5636'; ctx.fillRect(l.x + 9, l.y + 18 + bob, 14, 2); ctx.fillRect(l.x + 9, l.y + 23 + bob, 14, 2);
     }
-    ctx.font = 'bold 11px monospace'; ctx.fillStyle = '#ffd166';
-    ctx.fillText(l.kind === 'wand' ? l.wand.name : SPELLS[l.spell].name, l.x + 16, l.y + 42 + bob);
-    ctx.textAlign = 'left';
+    screenTexts.push({ wx: l.x + 16, wy: l.y + 44 + bob, txt: l.kind === 'wand' ? l.wand.name : SPELLS[l.spell].name, size: 13, color: '#ffd166', bold: true });
   }
 }
 function drawEnemy(e) {
@@ -1238,8 +1226,7 @@ function drawEnemy(e) {
       for (const dx of [-8, 0, 8]) { ctx.beginPath(); ctx.moveTo(cx + look * 12 + dx - 3, cy + 8); ctx.lineTo(cx + look * 12 + dx + 3, cy + 8); ctx.lineTo(cx + look * 12 + dx, cy + 16); ctx.closePath(); ctx.fill(); }
     } else {
       ctx.fillStyle = '#120c1e'; ctx.fillRect(cx - 17, cy - 8, 12, 3); ctx.fillRect(cx + 5, cy - 8, 12, 3);
-      ctx.font = 'bold 16px monospace'; ctx.fillStyle = '#e9dcff'; ctx.textAlign = 'center';
-      ctx.fillText('Z z', cx + 34, e.y + 8 + Math.sin(time * 2) * 2); ctx.textAlign = 'left';
+      screenTexts.push({ wx: cx + 34, wy: e.y + 8 + Math.sin(time * 2) * 2, txt: 'Z z', size: 16, color: '#e9dcff', bold: true });
     }
   } else if (e.kind === 'crawler') {
     ctx.beginPath(); ctx.ellipse(e.x + e.w/2, e.y + e.h * 0.62, e.w/2, e.h * 0.42, 0, 0, 7); ctx.fill();
@@ -1330,15 +1317,31 @@ function drawFx() {
     else { ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.size * a + 0.5, 0, 7); ctx.fill(); }
   }
   ctx.globalAlpha = 1;
-  ctx.font = 'bold 13px monospace'; ctx.textAlign = 'center';
-  for (const t of texts) { ctx.globalAlpha = clamp(t.life * 1.6, 0, 1); ctx.fillStyle = t.color; ctx.fillText(t.txt, t.x, t.y); }
-  ctx.globalAlpha = 1; ctx.textAlign = 'left';
+  for (const t of texts) screenTexts.push({ wx: t.x, wy: t.y, txt: t.txt, size: 14, color: t.color, bold: true, alpha: clamp(t.life * 1.6, 0, 1) });
+}
+function drawScreenTexts() {
+  // Text is drawn at full device resolution (after the pixel-art world pass)
+  // so words stay crisp even though the sprites are chunky 4x pixels.
+  if (!screenTexts.length) return;
+  mctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  for (const t of screenTexts) {
+    const sx = (t.wx - cam.x + viewShake.x) * zoom, sy = (t.wy - cam.y + viewShake.y) * zoom;
+    if (sx < -280 || sx > VW + 280 || sy < -60 || sy > VH + 60) continue;
+    mctx.globalAlpha = t.alpha ?? 1;
+    mctx.font = `${t.bold ? 'bold ' : ''}${Math.max(11, t.size * zoom)}px monospace`;
+    mctx.textAlign = t.align || 'center';
+    if (t.shadow !== false) { mctx.fillStyle = 'rgba(0,0,0,.55)'; mctx.fillText(t.txt, sx + 1.5, sy + 1.5); }
+    mctx.fillStyle = t.color; mctx.fillText(t.txt, sx, sy);
+  }
+  mctx.globalAlpha = 1; mctx.textAlign = 'left';
 }
 function render() {
   if (!floor || !player) return;
+  screenTexts.length = 0;
   ctx.setTransform(RS, 0, 0, RS, 0, 0);
   drawBackground();
   const sx = shake ? rr(Math.random, -shake, shake) : 0, sy = shake ? rr(Math.random, -shake, shake) : 0;
+  viewShake = { x: sx, y: sy };
   ctx.setTransform(RS * zoom, 0, 0, RS * zoom, (-cam.x + sx) * RS * zoom, (-cam.y + sy) * RS * zoom);
   drawPlatforms();
   drawShopScene();
@@ -1352,10 +1355,16 @@ function render() {
   const g = ctx.createRadialGradient(VW/2, VH/2, Math.min(VW, VH) * 0.45, VW/2, VH/2, Math.max(VW, VH) * 0.75);
   g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.42)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
+  // blit: upscale the pixel world chunky onto the display canvas, then crisp text
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  mctx.imageSmoothingEnabled = false;
+  mctx.drawImage(worldCanvas, 0, 0, canvas.width, canvas.height);
+  drawScreenTexts();
   // low HP warning
   if (state === 'play' && player.hp / player.maxHp < 0.28) {
-    ctx.fillStyle = `rgba(255,40,60,${0.10 + Math.sin(time * 6) * 0.05})`;
-    ctx.fillRect(0, 0, VW, VH);
+    mctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    mctx.fillStyle = `rgba(255,40,60,${0.10 + Math.sin(time * 6) * 0.05})`;
+    mctx.fillRect(0, 0, VW, VH);
   }
 }
 

@@ -157,14 +157,14 @@ export function createShopFloor(depth, seed = (Math.random() * 1e9) | 0) {
 
 /**
  * Carve a chip out of a terrain rect from whichever edge the hit landed on.
- * The cavern shell (side walls + roof) and shop furniture are indestructible.
+ * The cavern shell (side walls + roof), the boss floor and shop furniture are indestructible.
  * Diggable rock (ridges, cave floor) erodes from the struck edge and can be
  * carved completely away — rect.dead is set when nothing is left.
  */
 export function carveRect(rect, hx, hy, depth) {
   if (rect.dead) return false;
   if (rect.type === 'counter' || rect.type === 'pedestal') return false;
-  if (rect.type === 'wallL' || rect.type === 'wallR' || rect.type === 'wallC') return false; // bedrock shell
+  if (rect.type === 'wallL' || rect.type === 'wallR' || rect.type === 'wallC' || rect.type === 'bottom') return false; // bedrock shell + boss floor
   const edges = [
     [Math.max(0, hx - rect.x), 'l'],
     [Math.max(0, rect.x + rect.w - hx), 'r'],

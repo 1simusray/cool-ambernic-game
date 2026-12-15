@@ -105,11 +105,11 @@ test('carveRect carves from the struck edge and can consume rock fully', () => {
   assert.ok(chunk.w <= 0 && chunk.dead === true, 'chunk should be fully carved away');
   assert.equal(carveRect(chunk, 100, 100, 5), false); // dead stays dead
   const floor = { x: 0, y: 500, w: 400, h: 90, type: 'bottom' };
-  assert.equal(carveRect(floor, 200, 501, 10), true);
-  assert.equal(floor.y, 510); assert.equal(floor.h, 80);
+  assert.equal(carveRect(floor, 200, 501, 10), false); // boss floor is bedrock
+  assert.equal(floor.y, 500); assert.equal(floor.h, 90);
 });
 test('cavern shell walls and roof are indestructible', () => {
-  for (const type of ['wallL', 'wallR', 'wallC']) {
+  for (const type of ['wallL', 'wallR', 'wallC', 'bottom']) {
     const seg = { x: 0, y: 100, w: 200, h: 250, type };
     assert.equal(carveRect(seg, 199, 200, 20), false);
     assert.equal(seg.w, 200); assert.equal(seg.h, 250); assert.ok(!seg.dead);

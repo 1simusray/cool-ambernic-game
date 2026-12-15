@@ -63,7 +63,7 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
    wands, spells).
    Your spells chip away at ridge rock and cave floor a little with every
    hit (Fireball carves craters) — sustained fire digs right through; the
-   cavern's side walls and roof are bedrock and cannot be dug.
+   cavern's side walls, roof and the boss's floor are bedrock and cannot be dug.
 2. **Fight** — Crawlers patrol & hop at you, Gloom Bats dive, Spitter Maws
    shoot. Elites (👑) are worth triple amber.
 3. **Loot wands** — every wand has damage ×, cast rate, mana cost, spread and
