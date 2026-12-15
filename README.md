@@ -80,7 +80,9 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
    (slow), Arc Lightning (chains) + modifiers Scatter / Homing / Pierce / Heavy.
    You carry **two** wands; swap with RB/Q.
 4. **Shop between floors** — the portal leads to a real cavern shop room: walk to a pedestal, press USE to buy (armour / weapons / wands / potions / spells / shrine heal), talk to **Frank the Keeper** behind the counter to buy **level-ups of spells you own** (e.g. your Fireball
-   → Fireball II). Then take the shaft down. Next-tier
+   → Fireball II). From Depth 5 Frank also sells a **Sparkwisp** pet that
+   follows you, shoots foes, phases through rock and can't be harmed. Then
+   take the shaft down. Next-tier
    **armour** (+HP, % reduction), **melee weapons**, fresh **wands**, **potions**
    (LT uses heal, then shield), **spells**, and a shrine heal. **Tinker** there:
    slot any spell you've learned into either wand (Noita-style).

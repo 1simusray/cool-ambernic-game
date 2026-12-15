@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, MAGES, mageById, depthScale, makeWand, makeBossWand, bossDropKind, BOSS_MANA_BONUS, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, MAGES, mageById, depthScale, makeWand, makeBossWand, bossDropKind, BOSS_MANA_BONUS, petPrice, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
@@ -35,7 +35,7 @@ let floor = null, enemies = [], projectiles = [], particles = [], pickups = [], 
 let cam = { x: 0, y: 0 }, shake = 0, time = 0;
 const screenTexts = []; // world-space text queued for the full-res pass
 let viewShake = { x: 0, y: 0 };
-let player = null, runStats = null, boss = null, barrels = [];
+let player = null, runStats = null, boss = null, barrels = [], pet = null;
 let frank = null;
 let lastMageId = 'onesimus';
 let selectState = { focus: 0, padPrev: {} };
@@ -105,6 +105,7 @@ function loadFloor(depth, shopFloor = false) {
   if (shopFloor) { lavaGrid = null; acidGrid = null; lavaSet.clear(); acidSet.clear(); } else initLiquids();
   barrels = (floor.barrels || []).map(r => ({ x: r.x, y: r.y, w: r.w, h: r.h, vx: 0, vy: 0, rect: r, acid: !!r.acid, fuse: -1, t: Math.random() * 10, dead: false }));
   player.x = floor.spawn.x; player.y = floor.spawn.y; player.vx = 0; player.vy = 0; player.facing = 1;
+  if (pet) { pet.x = player.x - 50; pet.y = player.y - 24; pet.vx = 0; pet.vy = 0; }
   cam.x = clamp(player.x - viewW() / 2, 0, Math.max(0, floor.width - viewW()));
   cam.y = clamp(player.y - viewH() / 2, 0, Math.max(0, floor.height - viewH()));
 }
@@ -964,6 +965,66 @@ function drawBarrels() {
   }
 }
 
+// ── Sparkwisp pet: follows you, shoots foes, phases through rock, unkillable.
+// Bought from Frank once you reach Depth 5. ──
+function updatePet(dt) {
+  if (!pet) return;
+  pet.t += dt;
+  pet.flash = Math.max(0, (pet.flash || 0) - dt);
+  const tx = player.x + 13 - player.facing * 54, ty = player.y - 24 + Math.sin(time * 3.2) * 6;
+  pet.vx = lerp(pet.vx, clamp((tx - pet.x) * 4.2, -540, 540), 1 - Math.pow(0.0001, dt));
+  pet.vy = lerp(pet.vy, clamp((ty - pet.y) * 4.2, -440, 440), 1 - Math.pow(0.0001, dt));
+  pet.x = clamp(pet.x + pet.vx * dt, 8, floor.width - 40);
+  pet.y = clamp(pet.y + pet.vy * dt, 8, floor.height - 40);
+  if (Math.random() < dt * 7) particles.push({ x: pet.x - player.facing * 14, y: pet.y + 6, vx: -player.facing * rr(Math.random, 10, 50), vy: rr(Math.random, -20, 30), life: .45, max: .45, color: '#ffd166', size: 2.5, grav: 0 });
+  pet.shootT -= dt;
+  if (pet.shootT <= 0) {
+    const t = nearestEnemy(pet.x, pet.y, 400);
+    if (t) {
+      pet.shootT = 0.9; pet.flash = 0.15;
+      const a = Math.atan2((t.y + t.h / 2) - pet.y, (t.x + t.w / 2) - pet.x);
+      projectiles.push({
+        x: pet.x + Math.cos(a) * 16, y: pet.y + Math.sin(a) * 10, vx: Math.cos(a) * 560, vy: Math.sin(a) * 560,
+        r: 5, dmg: 9 + floor.depth * 1.2, color: '#ffd166', id: 'bolt', gravity: 0, explosive: 0, slow: 0, slowTime: 0,
+        chain: 0, homing: false, homingTurn: 0, pierce: false, hostile: false, hit: new Set(), life: 1.6, digDepth: 0,
+      });
+      sfx.cast();
+    } else pet.shootT = 0.25;
+  }
+}
+function drawPet() {
+  if (!pet) return;
+  const x = pet.x, y = pet.y + Math.sin(time * 3.2) * 3;
+  const look = player.facing || 1;
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = '#ffb84d'; // tail flame
+  ctx.beginPath(); ctx.moveTo(-look * 10, 8);
+  ctx.quadraticCurveTo(-look * 22, 2 + Math.sin(time * 9) * 3, -look * 26, -6 + Math.sin(time * 11) * 3);
+  ctx.quadraticCurveTo(-look * 14, -4, -look * 10, 2); ctx.closePath(); ctx.fill();
+  const g = ctx.createRadialGradient(0, -4, 2, 0, 0, 20);
+  g.addColorStop(0, '#fff3cf'); g.addColorStop(.55, '#ffd166'); g.addColorStop(1, '#ff9a3d');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.ellipse(0, 0, 15, 13, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#ffb84d'; // ears
+  for (const sgn of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sgn * 9, -9); ctx.lineTo(sgn * 13, -20); ctx.lineTo(sgn * 3, -13); ctx.closePath(); ctx.fill(); }
+  ctx.fillStyle = '#231300'; // eyes
+  ctx.beginPath(); ctx.arc(look * 5 - 4, -2, 2, 0, 7); ctx.arc(look * 5 + 4, -2, 2, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 2.5; // tiny wand
+  ctx.beginPath(); ctx.moveTo(look * 10, 4); ctx.lineTo(look * 20, -4); ctx.stroke();
+  ctx.fillStyle = pet.flash > 0 ? '#ffffff' : '#ffd166';
+  ctx.beginPath(); ctx.arc(look * 21, -5, pet.flash > 0 ? 4 : 2.6, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function buyPet(price) {
+  if (player.amber < price) { toast(`Not enough amber (◈ ${player.amber}/${price})`); sfx.hit(); return; }
+  player.amber -= price;
+  player.pet = true;
+  pet = { x: floor.keeper.x + 95, y: floor.keeper.y - 105, vx: 0, vy: 0, shootT: 0.4, t: 0, flash: 0 };
+  burst(pet.x, pet.y, 24, '#ffd166', 220, .7, 4); sfx.portal();
+  toast('✦ Sparkwisp adopted! It shoots your foes and cannot be harmed.');
+  renderFrank();
+}
+
 // ── Player update ───────────────────────────────────────────────────────────
 function updatePlayer(dt, inp) {
   const p = player;
@@ -1133,6 +1194,20 @@ function buyUpgrade(o) {
 }
 function renderFrank() {
   const wrap = $('frank-offers'); wrap.innerHTML = '';
+  const pPrice = petPrice(floor.depth);
+  if (!player.pet && pPrice !== Infinity) {
+    const pb = document.createElement('button');
+    pb.className = 'shop-item';
+    const cantP = player.amber < pPrice;
+    pb.innerHTML = `<span><span class="si-title">✦ Adopt a Sparkwisp</span><div class="si-desc">A plucky spirit companion: follows you, shoots your foes, phases through rock — and cannot be harmed.</div></span><span class="si-price${cantP ? ' cant' : ''}">◈ ${pPrice}</span>`;
+    pb.onclick = () => buyPet(pPrice);
+    wrap.appendChild(pb);
+  } else if (player.pet) {
+    const note = document.createElement('p');
+    note.className = 'hint'; note.style.textAlign = 'center';
+    note.textContent = 'Your Sparkwisp bobs along behind you — it cannot be harmed.';
+    wrap.appendChild(note);
+  }
   const offers = spellUpgrades(player.ownedSpells, floor.depth);
   if (!offers.length) {
     wrap.innerHTML = '<p class="hint" style="text-align:center">Nothing left to upgrade — bring me new spells from deeper down, and I will make them sing.</p>';
@@ -1220,7 +1295,7 @@ function renderInventory() {
   $('inv-stats').innerHTML =
     `❤ ${Math.ceil(p.hp)}/${p.maxHp} · ◆ ${Math.floor(p.mana)}/${p.maxMana} mana · ▲ ${Math.round(p.fly)}% fly<br>` +
     `◈ ${p.amber} amber · Depth ${floor.depth} · ☠ ${runStats.kills} kills · 👑 ${runStats.bosses} bosses · 🧰 ${runStats.chests} chests<br>` +
-    `${ARMOR_TIERS[p.armorTier].name} (${Math.round(ARMOR_TIERS[p.armorTier].dr * 100)}% reduction) · ${WEAPON_TIERS[p.weaponTier].name} (${WEAPON_TIERS[p.weaponTier].damage} dmg melee)`;
+    `${ARMOR_TIERS[p.armorTier].name} (${Math.round(ARMOR_TIERS[p.armorTier].dr * 100)}% reduction) · ${WEAPON_TIERS[p.weaponTier].name} (${WEAPON_TIERS[p.weaponTier].damage} dmg melee)${p.pet ? '<br>✦ Sparkwisp companion — follows you, shoots foes · invincible' : ''}`;
   const wandsEl = $('inv-wands'); wandsEl.innerHTML = '';
   p.wands.forEach((w, i) => {
     const b = document.createElement('button');
@@ -1351,7 +1426,7 @@ function updateSelectPad() {
 function startRun(mageId = lastMageId) {
   unlockAudio();
   lastMageId = mageId;
-  player = freshPlayer(mageId); runStats = newRunStats(); groundLoot = [];
+  player = freshPlayer(mageId); runStats = newRunStats(); groundLoot = []; pet = null;
   loadFloor(1);
   state = 'play';
   $('title-screen').classList.add('hidden');
@@ -1883,6 +1958,7 @@ function render() {
   drawShopScene();
   drawPickups();
   for (const e of enemies) if (e.hp > 0) drawEnemy(e);
+  drawPet();
   drawPlayer();
   drawProjectiles();
   drawFx();
@@ -1924,6 +2000,7 @@ function frame(now) {
       updateLiquids(dt);
       applyAcidToMonsters(dt);
       updateBarrels(dt);
+      updatePet(dt);
       updateFx(dt);
       // camera follow (no x overshoot beyond walls)
       const tx = clamp(player.x + player.w/2 - viewW()/2, 0, Math.max(0, floor.width - viewW()));
@@ -1962,6 +2039,7 @@ window.__ambernic = {
   get enemies() { return enemies; },
   get groundLoot() { return groundLoot; },
   get barrels() { return barrels; },
+  get pet() { return pet; },
   lavaInfo() { if (!lavaGrid) return null; let mn = 1e9, mx = -1; for (const i of lavaSet) { const r = (i / lavaCols) | 0; mn = Math.min(mn, r); mx = Math.max(mx, r); } return { count: lavaSet.size, minRow: mn, maxRow: mx }; },
   lavaCells() { return lavaGrid ? [...lavaSet].map(i => [i % lavaCols, (i / lavaCols) | 0]) : []; },
   acidCells() { return acidGrid ? [...acidSet].map(i => [i % lavaCols, (i / lavaCols) | 0]) : []; },

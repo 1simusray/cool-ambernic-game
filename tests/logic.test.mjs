@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, ENEMIES, BOSS_MANA_BONUS, MAGES, mageById, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, ENEMIES, BOSS_MANA_BONUS, petPrice, MAGES, mageById, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
 import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
@@ -208,4 +208,11 @@ test('four mages including Onesimus, each with a valid starting spell', () => {
     assert.equal(mageById(m.id), m);
   }
   assert.equal(mageById('nobody'), MAGES[0]);
+});
+
+test('Sparkwisp pet is only sold from Depth 5, price rising with depth', () => {
+  assert.equal(petPrice(1), Infinity);
+  assert.equal(petPrice(4), Infinity);
+  assert.equal(petPrice(5), 300);
+  assert.equal(petPrice(10), 500);
 });

@@ -112,6 +112,9 @@ const BOSS_WANDS = {
   gloamshade:  { name:"Gloamshade's Maw",       spells:['bolt', 'scatter', 'pierce', 'homing'],   damageMul:1.45, castRate:3.6, manaCost:10, spread:9,  color:'#b388ff' },
   amberlord:   { name:'Amberlord Crown Wand',   spells:['lightning', 'scatter', 'heavy', 'homing'], damageMul:2.3, castRate:3.0, manaCost:14, spread:8,  color:'#ffd166' },
 };
+/** Frank's Sparkwisp pet: sold from Depth 5 onwards, price grows with depth. */
+export function petPrice(depth) { return depth >= 5 ? 300 + (depth - 5) * 40 : Infinity; }
+
 /** Boss-kill blessing: guaranteed +15 max mana after every boss (not boss loot). */
 export const BOSS_MANA_BONUS = 15;
 
