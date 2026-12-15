@@ -3,7 +3,7 @@
 
 export const SPELLS = {
   bolt:     { id:'bolt',     name:'Ember Bolt',  kind:'offense',  damage:14, mana:6,  cooldown:0.22, speed:640, gravity:0,   radius:5,  color:'#ffd166', desc:'Reliable magic bolt.' },
-  fireball: { id:'fireball', name:'Fireball',    kind:'offense',  damage:30, mana:14, cooldown:0.45, speed:460, gravity:260, radius:9,  color:'#ff7b3d', explosive:95, desc:'Explosive lobbed fireball. Mind your feet.' },
+  fireball: { id:'fireball', name:'Fireball',    kind:'offense',  damage:15, mana:14, cooldown:0.45, speed:460, gravity:260, radius:9,  color:'#ff7b3d', explosive:95, desc:'Explosive lobbed fireball. Mind your feet.' },
   frost:    { id:'frost',    name:'Frost Shard', kind:'offense',  damage:8,  mana:8,  cooldown:0.20, speed:600, gravity:0,   radius:5,  color:'#8be9ff', slow:0.45, slowTime:2, desc:'Chills monsters, slowing them.' },
   lightning:{ id:'lightning',name:'Arc Lightning',kind:'offense', damage:26, mana:16, cooldown:0.5,  speed:1050,gravity:0,   radius:6,  color:'#c9a7ff', chain:1, desc:'Fast arc that chains to a second foe.' },
   dig:      { id:'dig',      name:'Digging Bolt',kind:'offense',  damage:8,  mana:10, cooldown:0.3,  speed:580, gravity:0,   radius:6,  color:'#e0aa6e', dig:10, desc:'Weak vs monsters; tears rock at ~75% of a classic Fireball blast.' },

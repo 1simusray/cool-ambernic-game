@@ -160,7 +160,7 @@ test('spell levels ramp with depth and scale stats', () => {
   const w = { name: 't', rarity: 'Epic', color: '#fff', slots: 3, spells: ['fireball#3', 'scatter#2', 'dig'], damageMul: 1, castRate: 3, manaCost: 6, spread: 5, castIndex: 0 };
   const load = wandLoadout(w);
   const fb = load.offense.find(o => o.id === 'fireball');
-  assert.ok(Math.abs(fb.damage - 30 * 2.6) < 1e-9, 'III damage scaled');
+  assert.ok(Math.abs(fb.damage - 15 * 2.6) < 1e-9, 'III damage scaled (base 15, halved from 30)');
   assert.equal(load.projectiles, 4); // Scatter II: +3
   assert.ok(load.offense.some(o => o.id === 'dig' && o.dig === 10));
 });
