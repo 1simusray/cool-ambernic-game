@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, bossDropKind, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, bossDropKind, bossManaRoll, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
@@ -30,13 +30,13 @@ function resize() {
 window.addEventListener('resize', resize); resize();
 
 // ── Game state ──────────────────────────────────────────────────────────────
-let state = 'title'; // title | play | branna | inventory | pause | dead
+let state = 'title'; // title | play | frank | inventory | pause | dead
 let floor = null, enemies = [], projectiles = [], particles = [], pickups = [], texts = [];
 let cam = { x: 0, y: 0 }, shake = 0, time = 0;
 const screenTexts = []; // world-space text queued for the full-res pass
 let viewShake = { x: 0, y: 0 };
 let player = null, runStats = null, boss = null;
-let branna = null;
+let frank = null;
 
 function freshPlayer() {
   const starter = { name:'Ember Wand', rarity:'Common', color:'#c9d1d9', slots:2, spells:['bolt'], damageMul:1, castRate:3.2, manaCost:6, spread:5, castIndex:0 };
@@ -128,11 +128,11 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (state === 'play') pauseGame(true); else if (state === 'pause') pauseGame(false);
   }
-  if (state === 'branna') {
-    if (e.code === 'Escape') closeBranna();
-    else if (e.code === 'ArrowDown' || e.code === 'KeyS') moveBrannaFocus(1);
-    else if (e.code === 'ArrowUp' || e.code === 'KeyW') moveBrannaFocus(-1);
-    else if (e.code === 'Enter' || e.code === 'Space') activateBrannaFocus();
+  if (state === 'frank') {
+    if (e.code === 'Escape') closeFrank();
+    else if (e.code === 'ArrowDown' || e.code === 'KeyS') moveFrankFocus(1);
+    else if (e.code === 'ArrowUp' || e.code === 'KeyW') moveFrankFocus(-1);
+    else if (e.code === 'Enter' || e.code === 'Space') activateFrankFocus();
   }
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
@@ -357,6 +357,8 @@ function killEnemy(e) {
   runStats.kills++;
   if (e.kind === 'boss') {
     runStats.bosses++;
+    const manaBonus = bossManaRoll(Math.random); // independent of the loot roll below
+    if (manaBonus) { player.maxMana += 25; player.mana = Math.min(player.maxMana, player.mana + 25); }
     const bw = makeBossWand(e.bossType, floor.depth);
     burst(e.x + e.w / 2, e.y + e.h / 2, 60, e.color, 460, 1, 5);
     burst(e.x + e.w / 2, e.y + e.h / 2, 30, '#ffd166', 340, .8, 4);
@@ -367,10 +369,10 @@ function killEnemy(e) {
     pickups.push({ kind: 'potion-heal', x: e.x + e.w / 2 + 30, y: e.y + e.h / 2, vx: 60, vy: -240, val: 1, t: 0 });
     if (bossDropKind(Math.random) === 'spellslot') {
       groundLoot.push({ kind: 'spellslot', boss: true, x: e.x + e.w / 2 - 16, y: e.y + e.h - 44, t: 0 });
-      toast(`👑 ${e.name} defeated! A wand spell slot drops — equip a wand and press USE on it!`);
+      toast(`👑 ${e.name} defeated! A wand spell slot drops — equip a wand and press USE on it!${manaBonus ? ' · ✦ Max mana +25!' : ''}`);
     } else {
       groundLoot.push({ kind: 'wand', boss: true, x: e.x + e.w / 2 - 16, y: e.y + e.h - 44, wand: bw, t: 0 });
-      toast(`👑 ${e.name} defeated! Its power lives on — claim the ${bw.name}!`);
+      toast(`👑 ${e.name} defeated! Its power lives on — claim the ${bw.name}!${manaBonus ? ' · ✦ Max mana +25!' : ''}`);
     }
     return;
   }
@@ -626,7 +628,7 @@ function tryInteract() {
     if (nearShaft()) { descendFromShop(); return true; }
     const it = nearShopItem();
     if (it) { buyShopItem(it); return true; }
-    if (nearKeeper()) { openBranna(); return true; }
+    if (nearKeeper()) { openFrank(); return true; }
     return false;
   }
   if (nearPortal()) {
@@ -675,7 +677,7 @@ function takeLoot(l) {
     if (!player.ownedSpells.includes(l.spell)) player.ownedSpells.push(l.spell);
     const w = player.wands[player.wandIndex];
     if (w.spells.length < w.slots && !w.spells.some(e2 => spellBaseId(e2) === spellBaseId(l.spell))) { w.spells.push(l.spell); toast(`Learned ${spellDisplayName(l.spell)} — slotted into ${w.name}!`); }
-    else toast(`Learned ${spellDisplayName(l.spell)}! Slot it into a wand in your inventory (Tab) or at Branna's.`);
+    else toast(`Learned ${spellDisplayName(l.spell)}! Slot it into a wand in your inventory (Tab) or at Frank's.`);
     groundLoot = groundLoot.filter(x => x !== l);
     sfx.pickup();
   }
@@ -685,7 +687,7 @@ function currentPrompt() {
     if (nearShaft()) return '▼ A / E / USE — Take the shaft down to the next depth';
     const it = nearShopItem();
     if (it) return `✦ A / E / USE — Buy ${it.item.title} · ◈${it.item.price} — ${it.item.desc}`;
-    if (nearKeeper()) return '✦ A / E / USE — Talk to Branna: buy spell upgrades';
+    if (nearKeeper()) return '✦ A / E / USE — Talk to Frank: buy spell upgrades';
     return null;
   }
   if (nearPortal() && bossAlive()) return `👑 ${boss.name} guards the portal — defeat it to descend!`;
@@ -845,11 +847,11 @@ function updatePlayer(dt, inp) {
   if (p.castCd <= 0) p.facing = Math.cos(p.aimAngle) < -0.2 || Math.cos(p.aimAngle) > 0.2 ? Math.sign(Math.cos(p.aimAngle)) || p.facing : p.facing;
 }
 
-// ── Shop: a real room — Branna, her counter, pedestals of wares, a shaft ──
+// ── Shop: a real room — Frank, her counter, pedestals of wares, a shaft ──
 function enterShop() {
   loadFloor(floor.depth, true);
   sfx.portal();
-  toast('The Between-Floors Shop! Walk to a pedestal and press USE (A / E) to buy. Branna sells upgrades for spells you own; the shaft on the right goes deeper.');
+  toast('The Between-Floors Shop! Walk to a pedestal and press USE (A / E) to buy. Frank sells upgrades for spells you own; the shaft on the right goes deeper.');
 }
 function descendFromShop() {
   const next = floor.depth + 1;
@@ -906,39 +908,39 @@ function buyShopItem(entry) {
       if (slotted) w.spells.push(item.spell);
       toast(item.upgradeFrom
         ? `✦ Upgraded! ${spellDisplayName(item.spell)} added to your collection${slotted ? ` and slotted into ${w.name}!` : ' — swap levels anytime with Tab (inventory).'}`
-        : `Learned ${spellDisplayName(item.spell)}! Slot it in your inventory (Tab) or talk to Branna.`);
+        : `Learned ${spellDisplayName(item.spell)}! Slot it in your inventory (Tab) or talk to Frank.`);
       break; }
     case 'heal': player.hp = player.maxHp; toast('Fully rested at the shrine. ❤'); break;
   }
 }
-function openBranna() {
+function openFrank() {
   if (state !== 'play') return;
-  state = 'branna'; branna = { focus: 0, padPrev: {} };
+  state = 'frank'; frank = { focus: 0, padPrev: {} };
   keys.clear(); latch.clear();
   $('shop-screen').classList.remove('hidden');
-  sfx.swap(); renderBranna();
+  sfx.swap(); renderFrank();
 }
-function closeBranna() {
-  if (state !== 'branna') return;
+function closeFrank() {
+  if (state !== 'frank') return;
   $('shop-screen').classList.add('hidden');
-  branna = null; state = 'play';
+  frank = null; state = 'play';
   keys.clear(); latch.clear(); sfx.swap();
 }
-on('btn-branna-close', closeBranna);
-function brannaButtons() { return [...document.querySelectorAll('#shop-screen button')]; }
-function applyBrannaFocus() {
-  const btns = brannaButtons();
-  if (branna) branna.focus = clamp(branna.focus, 0, Math.max(0, btns.length - 1));
-  btns.forEach((b, i) => b.classList.toggle('focused', !!branna && i === branna.focus));
+on('btn-frank-close', closeFrank);
+function frankButtons() { return [...document.querySelectorAll('#shop-screen button')]; }
+function applyFrankFocus() {
+  const btns = frankButtons();
+  if (frank) frank.focus = clamp(frank.focus, 0, Math.max(0, btns.length - 1));
+  btns.forEach((b, i) => b.classList.toggle('focused', !!frank && i === frank.focus));
 }
-function moveBrannaFocus(d) {
-  if (!branna) return;
-  const btns = brannaButtons(); if (!btns.length) return;
-  branna.focus = (branna.focus + d + btns.length) % btns.length;
-  sfx.swap(); applyBrannaFocus();
-  btns[branna.focus]?.scrollIntoView({ block: 'nearest' });
+function moveFrankFocus(d) {
+  if (!frank) return;
+  const btns = frankButtons(); if (!btns.length) return;
+  frank.focus = (frank.focus + d + btns.length) % btns.length;
+  sfx.swap(); applyFrankFocus();
+  btns[frank.focus]?.scrollIntoView({ block: 'nearest' });
 }
-function activateBrannaFocus() { brannaButtons()[branna?.focus ?? 0]?.click(); }
+function activateFrankFocus() { frankButtons()[frank?.focus ?? 0]?.click(); }
 function buyUpgrade(o) {
   if (player.amber < o.price) { toast(`Not enough amber (◈ ${player.amber}/${o.price})`); sfx.hit(); return; }
   player.amber -= o.price;
@@ -948,10 +950,10 @@ function buyUpgrade(o) {
   if (slotted) w.spells.push(o.to);
   sfx.buy();
   toast(`✦ Upgraded! ${spellDisplayName(o.to)} added to your collection${slotted ? ` and slotted into ${w.name}!` : ' — swap levels anytime with Tab (inventory).'}`);
-  renderBranna();
+  renderFrank();
 }
-function renderBranna() {
-  const wrap = $('branna-offers'); wrap.innerHTML = '';
+function renderFrank() {
+  const wrap = $('frank-offers'); wrap.innerHTML = '';
   const offers = spellUpgrades(player.ownedSpells, floor.depth);
   if (!offers.length) {
     wrap.innerHTML = '<p class="hint" style="text-align:center">Nothing left to upgrade — bring me new spells from deeper down, and I will make them sing.</p>';
@@ -966,18 +968,18 @@ function renderBranna() {
     b.onclick = () => buyUpgrade(o);
     wrap.appendChild(b);
   }
-  applyBrannaFocus();
+  applyFrankFocus();
 }
-function updateBrannaPad() { // gamepad: D-pad/stick nav + A buy, B/Back/Start close
-  if (!branna) return;
+function updateFrankPad() { // gamepad: D-pad/stick nav + A buy, B/Back/Start close
+  if (!frank) return;
   const pad = readPad(); if (!pad) return;
   const dn = padBtn(pad, 13) || (pad.axes[1] || 0) > 0.6, up = padBtn(pad, 12) || (pad.axes[1] || 0) < -0.6;
   const a = padBtn(pad, 0), back = padBtn(pad, 1) || padBtn(pad, 8) || padBtn(pad, 9);
-  if (dn && !branna.padPrev.dn) moveBrannaFocus(1);
-  if (up && !branna.padPrev.up) moveBrannaFocus(-1);
-  if (a && !branna.padPrev.a) activateBrannaFocus();
-  if (back && !branna.padPrev.back) closeBranna();
-  branna.padPrev = { dn, up, a, back };
+  if (dn && !frank.padPrev.dn) moveFrankFocus(1);
+  if (up && !frank.padPrev.up) moveFrankFocus(-1);
+  if (a && !frank.padPrev.a) activateFrankFocus();
+  if (back && !frank.padPrev.back) closeFrank();
+  frank.padPrev = { dn, up, a, back };
 }
 
 // ── Inventory: anytime menu, pauses the game ────────────────────────────────
@@ -1037,7 +1039,7 @@ function useConsumable(kind) {
 function renderInventory() {
   const p = player;
   $('inv-stats').innerHTML =
-    `❤ ${Math.ceil(p.hp)}/${p.maxHp} · ◆ ${Math.floor(p.mana)} mana · ▲ ${Math.round(p.fly)}% fly<br>` +
+    `❤ ${Math.ceil(p.hp)}/${p.maxHp} · ◆ ${Math.floor(p.mana)}/${p.maxMana} mana · ▲ ${Math.round(p.fly)}% fly<br>` +
     `◈ ${p.amber} amber · Depth ${floor.depth} · ☠ ${runStats.kills} kills · 👑 ${runStats.bosses} bosses · 🧰 ${runStats.chests} chests<br>` +
     `${ARMOR_TIERS[p.armorTier].name} (${Math.round(ARMOR_TIERS[p.armorTier].dr * 100)}% reduction) · ${WEAPON_TIERS[p.weaponTier].name} (${WEAPON_TIERS[p.weaponTier].damage} dmg melee)`;
   const wandsEl = $('inv-wands'); wandsEl.innerHTML = '';
@@ -1351,7 +1353,7 @@ function drawShopScene() {
   ctx.fillStyle = '#6b4a2a'; ctx.fillRect(sh.x - 26, sh.y - 30, sh.w + 52, 26);
   screenTexts.push({ wx: sh.x + sh.w / 2, wy: sh.y - 12, txt: 'DESCEND ▼', size: 13, color: '#ffe1a8', bold: true });
 
-  // Branna the keeper — torso/head/hat above the counter line (legs hidden behind it)
+  // Frank the keeper — torso/head/hat above the counter line (legs hidden behind it)
   const bob = Math.sin(time * 2) * 1.5;
   const cTop = (floor.platforms.find(p2 => p2.type === 'counter')?.y ?? 560);
   ctx.save(); ctx.translate(k.x, cTop + 4 + bob);
@@ -1367,7 +1369,7 @@ function drawShopScene() {
   ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(21, -16); ctx.lineTo(29, -30); ctx.stroke(); // her wand
   ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(30, -32, 3 + Math.sin(time * 5) * .8, 0, 7); ctx.fill();
   ctx.restore();
-  screenTexts.push({ wx: k.x, wy: cTop - 86 + bob, txt: 'Branna the Keeper', size: 20, color: '#ffe1a8', bold: true });
+  screenTexts.push({ wx: k.x, wy: cTop - 86 + bob, txt: 'Frank the Keeper', size: 20, color: '#ffe1a8', bold: true });
   if (nearKeeper()) screenTexts.push({ wx: k.x, wy: cTop - 102 + bob + Math.sin(time * 5) * 2, txt: '▼', size: 16, color: '#ffd166', bold: true });
 
   // counter front
@@ -1672,8 +1674,8 @@ function frame(now) {
       cam.x = lerp(cam.x, tx, k); cam.y = lerp(cam.y, ty, k * 1.35);
       updateHUD();
     }
-  } else if (state === 'branna') {
-    updateBrannaPad();
+  } else if (state === 'frank') {
+    updateFrankPad();
   } else if (state === 'inventory') {
     updateInventoryPad();
   } else if (state === 'title' || state === 'dead') {

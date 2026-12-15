@@ -131,7 +131,7 @@ export function surfaceYAt(plat, x) {
 
 /**
  * The between-floors shop as a real place: a cosy cavern chamber with a
- * counter, Branna the keeper behind it, item pedestals, and a descend shaft.
+ * counter, Frank the keeper behind it, item pedestals, and a descend shaft.
  * `shopItems` is filled in by the game when stock is generated.
  */
 export function createShopFloor(depth, seed = (Math.random() * 1e9) | 0) {

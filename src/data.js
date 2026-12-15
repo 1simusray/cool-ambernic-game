@@ -32,9 +32,9 @@ export const WEAPON_TIERS = [
 ];
 
 export const ENEMIES = {
-  crawler: { kind:'crawler', name:'Cave Crawler', hp:26, damage:10, speed:95,  w:34, h:24, amber:[3,7],   color:'#7ee08a' },
-  bat:     { kind:'bat',     name:'Gloom Bat',    hp:18, damage:8,  speed:130, w:32, h:24, amber:[2,6],   color:'#b388ff' },
-  spitter: { kind:'spitter', name:'Spitter Maw',  hp:34, damage:12, speed:0,   w:32, h:36, amber:[5,10],  color:'#ffb84d' },
+  crawler: { kind:'crawler', name:'Cave Crawler', hp:26, damage:13, speed:95,  w:34, h:24, amber:[3,7],   color:'#7ee08a' },
+  bat:     { kind:'bat',     name:'Gloom Bat',    hp:18, damage:10,  speed:130, w:32, h:24, amber:[2,6],   color:'#b388ff' },
+  spitter: { kind:'spitter', name:'Spitter Maw',  hp:34, damage:15, speed:0,   w:32, h:36, amber:[5,10],  color:'#ffb84d' },
 };
 
 const WAND_PREFIX = ['Amber','Gloam','Ember','Frost','Storm','Vine','Dusk','Runed','Hollow','Star'];
@@ -89,6 +89,9 @@ const BOSS_WANDS = {
   gloamshade:  { name:"Gloamshade's Maw",       spells:['bolt', 'scatter', 'pierce', 'homing'],   damageMul:1.45, castRate:3.6, manaCost:10, spread:9,  color:'#b388ff' },
   amberlord:   { name:'Amberlord Crown Wand',   spells:['lightning', 'scatter', 'heavy', 'homing'], damageMul:2.3, castRate:3.0, manaCost:14, spread:8,  color:'#ffd166' },
 };
+/** Separate boss-kill blessing: 50% chance of +25 max mana (not boss loot). */
+export function bossManaRoll(rng) { return rng() < 0.5; }
+
 /** Boss loot roll: 50% signature wand, 50% a wand spell slot. */
 export function spellUpgrades(ownedSpells, depth) {
   const out = [];

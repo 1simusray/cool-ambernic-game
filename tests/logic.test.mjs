@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, ENEMIES, bossManaRoll, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
 import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
@@ -173,4 +173,12 @@ test('spellUpgrades offers next level of each owned spell (Branna)', () => {
   assert.equal(bolt3.from, 'bolt#2');
   assert.equal(bolt3.price, Math.round(30 + 2 * 45 + 6 * 14));
   assert.deepEqual(spellUpgrades([], 1), []);
+});
+
+test('boss mana roll is a fair 50/50; ordinary monsters hit a little harder', () => {
+  assert.equal(bossManaRoll(() => 0.01), true);
+  assert.equal(bossManaRoll(() => 0.99), false);
+  assert.equal(ENEMIES.crawler.damage, 13);
+  assert.equal(ENEMIES.bat.damage, 10);
+  assert.equal(ENEMIES.spitter.damage, 15);
 });
