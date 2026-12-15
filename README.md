@@ -98,7 +98,7 @@ src/main.js       engine: game loop, input (kbd/mouse/gamepad/touch), physics,
                   combat, AI, rendering (Canvas 2D, procedural pixel-art)
 src/data.js       spells / wands / enemy defs / armour & weapon tiers / scaling
 src/world.js      seeded RNG, procedural floor generation, shop stock
-src/audio.js      WebAudio synth SFX (zero audio assets)
+src/audio.js      WebAudio synth SFX + generative dungeon soundtrack (zero audio assets)
 tests/            node:test unit tests for the pure logic (world/wands/shop)
 ```
 

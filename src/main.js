@@ -5,7 +5,7 @@
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
 import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, MAGES, mageById, depthScale, makeWand, makeBossWand, bossDropKind, BOSS_MANA_BONUS, petPrice, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
-import { sfx, unlockAudio, setMuted } from './audio.js';
+import { sfx, unlockAudio, setMuted, setMusicDepth } from './audio.js';
 
 const $ = id => document.getElementById(id);
 function on(id, fn) { const el = $(id); if (el) el.onclick = fn; }
@@ -99,6 +99,7 @@ function loadFloor(depth, shopFloor = false) {
     };
     enemies.push(boss);
   }
+  setMusicDepth(floor.depth, !!boss); // soundtrack mood follows the floor (boss tension on boss floors)
   projectiles = []; particles = []; texts = [];
   pickups = floor.chests.map(c => ({ ...c, kind:'chest' })); // chests live in pickups list too? no — kept separate below
   pickups = [];
@@ -394,6 +395,7 @@ function killEnemy(e) {
   runStats.kills++;
   if (e.kind === 'boss') {
     runStats.bosses++;
+    setMusicDepth(floor.depth, false); // boss down: the tension lifts
     player.maxMana += BOSS_MANA_BONUS; // guaranteed blessing, independent of the loot roll below
     player.mana = Math.min(player.maxMana, player.mana + BOSS_MANA_BONUS);
     const bw = makeBossWand(e.bossType, floor.depth);
