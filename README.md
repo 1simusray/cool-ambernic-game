@@ -59,8 +59,9 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
    walls of a massive cavern drops to a
    portal at the bottom. Greedy side-alcoves hide chests (amber, potions,
    wands, spells).
-   Your spells chip away at the rock a little with every hit (Fireball
-   carves craters) — sustained fire digs tunnels through cave walls.
+   Your spells chip away at ridge rock and cave floor a little with every
+   hit (Fireball carves craters) — sustained fire digs right through; the
+   cavern's side walls and roof are bedrock and cannot be dug.
 2. **Fight** — Crawlers patrol & hop at you, Gloom Bats dive, Spitter Maws
    shoot. Elites (👑) are worth triple amber.
 3. **Loot wands** — every wand has damage ×, cast rate, mana cost, spread and

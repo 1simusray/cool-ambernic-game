@@ -97,16 +97,23 @@ test('palettes start brown and darken with depth', () => {
   assert.ok(lum(p1.rock) > 180, 'level 1 rock should be a warm mid-brown');
 });
 
-test('carveRect carves from the struck edge and respects minimums', () => {
-  const wall = { x: 0, y: 100, w: 200, h: 250, type: 'wallL' };
-  assert.equal(carveRect(wall, 199, 200, 6), true); // hit on right face
-  assert.equal(wall.w, 194); assert.equal(wall.x, 0);
-  assert.equal(carveRect(wall, 3, 200, 6), true);   // hit on left face
-  assert.equal(wall.x, 6); assert.equal(wall.w, 188);
-  assert.equal(carveRect(wall, 100, 101, 8), true); // hit on top
-  assert.equal(wall.y, 108); assert.equal(wall.h, 242);
-  const tiny = { x: 0, y: 0, w: 14, h: 40, type: 'ridge' };
-  assert.equal(carveRect(tiny, 13, 39, 6), true); assert.equal(tiny.w, 12); assert.equal(tiny.h, 40); // clamped to a 12px sliver
+test('carveRect carves from the struck edge and can consume rock fully', () => {
+  const chunk = { x: 100, y: 100, w: 18, h: 46, type: 'ridge' };
+  assert.equal(carveRect(chunk, 117, 110, 5), true); // hit right face, top area
+  assert.equal(chunk.w, 13);
+  carveRect(chunk, 112, 105, 9); carveRect(chunk, 105, 105, 9);
+  assert.ok(chunk.w <= 0 && chunk.dead === true, 'chunk should be fully carved away');
+  assert.equal(carveRect(chunk, 100, 100, 5), false); // dead stays dead
+  const floor = { x: 0, y: 500, w: 400, h: 90, type: 'bottom' };
+  assert.equal(carveRect(floor, 200, 501, 10), true);
+  assert.equal(floor.y, 510); assert.equal(floor.h, 80);
+});
+test('cavern shell walls and roof are indestructible', () => {
+  for (const type of ['wallL', 'wallR', 'wallC']) {
+    const seg = { x: 0, y: 100, w: 200, h: 250, type };
+    assert.equal(carveRect(seg, 199, 200, 20), false);
+    assert.equal(seg.w, 200); assert.equal(seg.h, 250); assert.ok(!seg.dead);
+  }
 });
 test('counter and pedestals are indestructible', () => {
   assert.equal(carveRect({ x: 0, y: 0, w: 300, h: 70, type: 'counter' }, 10, 10, 20), false);

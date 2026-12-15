@@ -303,7 +303,10 @@ function damageTerrain(x, y, depth, radius = 10) {
     const nx = clamp(x, p.x, p.x + p.w), ny = clamp(y, p.y, p.y + p.h);
     if (Math.hypot(x - nx, y - ny) <= radius && carveRect(p, x, y, depth)) carved = true;
   }
-  if (carved) { burst(x, y, 7, '#9a744a', 170, .35, 2.5); shake = Math.max(shake, 1.5); }
+  if (carved) {
+    if (floor.platforms.some(p2 => p2.dead)) floor.platforms = floor.platforms.filter(p2 => !p2.dead);
+    burst(x, y, 7, '#9a744a', 170, .35, 2.5); shake = Math.max(shake, 1.5);
+  }
   return carved;
 }
 function explode(x, y, radius, dmg, hostile) {

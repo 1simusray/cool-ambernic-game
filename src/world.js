@@ -154,11 +154,14 @@ export function createShopFloor(depth, seed = (Math.random() * 1e9) | 0) {
 
 /**
  * Carve a chip out of a terrain rect from whichever edge the hit landed on.
- * Returns true if any rock was removed. Counter/pedestals are indestructible;
- * a rect never shrinks below a 12px sliver this way.
+ * The cavern shell (side walls + roof) and shop furniture are indestructible.
+ * Diggable rock (ridges, cave floor) erodes from the struck edge and can be
+ * carved completely away — rect.dead is set when nothing is left.
  */
 export function carveRect(rect, hx, hy, depth) {
+  if (rect.dead) return false;
   if (rect.type === 'counter' || rect.type === 'pedestal') return false;
+  if (rect.type === 'wallL' || rect.type === 'wallR' || rect.type === 'wallC') return false; // bedrock shell
   const edges = [
     [Math.max(0, hx - rect.x), 'l'],
     [Math.max(0, rect.x + rect.w - hx), 'r'],
@@ -166,10 +169,10 @@ export function carveRect(rect, hx, hy, depth) {
     [Math.max(0, rect.y + rect.h - hy), 'b'],
   ].sort((a, b) => a[0] - b[0]);
   for (const [, side] of edges) {
-    if (side === 'l') { const amt = Math.min(depth, rect.w - 12); if (amt >= 2) { rect.x += amt; rect.w -= amt; return true; } }
-    else if (side === 'r') { const amt = Math.min(depth, rect.w - 12); if (amt >= 2) { rect.w -= amt; return true; } }
-    else if (side === 't') { const amt = Math.min(depth, rect.h - 12); if (amt >= 2) { rect.y += amt; rect.h -= amt; return true; } }
-    else { const amt = Math.min(depth, rect.h - 12); if (amt >= 2) { rect.h -= amt; return true; } }
+    if (side === 'l') { const amt = Math.min(depth, rect.w); if (amt >= 1) { rect.x += amt; rect.w -= amt; if (rect.w <= 0) rect.dead = true; return true; } }
+    else if (side === 'r') { const amt = Math.min(depth, rect.w); if (amt >= 1) { rect.w -= amt; if (rect.w <= 0) rect.dead = true; return true; } }
+    else if (side === 't') { const amt = Math.min(depth, rect.h); if (amt >= 1) { rect.y += amt; rect.h -= amt; if (rect.h <= 0) rect.dead = true; return true; } }
+    else { const amt = Math.min(depth, rect.h); if (amt >= 1) { rect.h -= amt; if (rect.h <= 0) rect.dead = true; return true; } }
   }
   return false;
 }
