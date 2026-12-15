@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, paletteForDepth } from '../src/data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
 import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
@@ -165,18 +165,12 @@ test('spell levels ramp with depth and scale stats', () => {
   assert.ok(load.offense.some(o => o.id === 'dig' && o.dig === 10));
 });
 
-test('shop sells a level-up of an owned spell when possible', () => {
-  const rng = mulberry32(3);
-  const stock = makeShopStock(rng, 1, { armorTier: 0, weaponTier: 0, ownedSpells: ['bolt'] });
-  const spell = stock.find(i => i.kind === 'spell');
-  assert.ok(spell.upgradeFrom === 'bolt' && spell.spell === 'bolt#2', `expected bolt#2 upgrade, got ${spell.spell}`);
-  assert.ok(spell.title.includes('II'));
-  // already-_owned next level is skipped: bolt II owned -> offer bolt III
-  const stock2 = makeShopStock(mulberry32(4), 6, { armorTier: 0, weaponTier: 0, ownedSpells: ['bolt', 'bolt#2', 'fireball#3'] });
-  const spell2 = stock2.find(i => i.kind === 'spell');
-  assert.equal(spell2.spell, 'bolt#3');
-  // no owned spells -> falls back to a random (possibly leveled) new spell
-  const stock3 = makeShopStock(mulberry32(5), 8, { armorTier: 0, weaponTier: 0, ownedSpells: [] });
-  const spell3 = stock3.find(i => i.kind === 'spell');
-  assert.ok(!spell3.upgradeFrom && SPELLS[spellBaseId(spell3.spell)]);
+test('spellUpgrades offers next level of each owned spell (Branna)', () => {
+  const offers = spellUpgrades(['bolt', 'bolt#2', 'fireball#3', 'frost'], 6);
+  // bolt excluded (II already owned), fireball#3 maxed, frost I -> II offered, bolt II -> III offered
+  assert.deepEqual(offers.map(o => o.to).sort(), ['bolt#3', 'frost#2']);
+  const bolt3 = offers.find(o => o.to === 'bolt#3');
+  assert.equal(bolt3.from, 'bolt#2');
+  assert.equal(bolt3.price, Math.round(30 + 2 * 45 + 6 * 14));
+  assert.deepEqual(spellUpgrades([], 1), []);
 });

@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, bossDropKind, wandLoadout, spellBaseId, spellDisplayName, spellEntry, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, bossDropKind, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
@@ -30,13 +30,13 @@ function resize() {
 window.addEventListener('resize', resize); resize();
 
 // ── Game state ──────────────────────────────────────────────────────────────
-let state = 'title'; // title | play | tinker | pause | dead
+let state = 'title'; // title | play | branna | inventory | pause | dead
 let floor = null, enemies = [], projectiles = [], particles = [], pickups = [], texts = [];
 let cam = { x: 0, y: 0 }, shake = 0, time = 0;
 const screenTexts = []; // world-space text queued for the full-res pass
 let viewShake = { x: 0, y: 0 };
 let player = null, runStats = null, boss = null;
-let tinker = null;
+let branna = null;
 
 function freshPlayer() {
   const starter = { name:'Ember Wand', rarity:'Common', color:'#c9d1d9', slots:2, spells:['bolt'], damageMul:1, castRate:3.2, manaCost:6, spread:5, castIndex:0 };
@@ -70,7 +70,7 @@ function loadFloor(depth, shopFloor = false) {
   groundLoot = [];
   floor = shopFloor ? createShopFloor(depth) : createFloor(depth);
   if (shopFloor) {
-    const stock = makeShopStock(mulberry32((Math.random() * 1e9) | 0), depth, { armorTier: player.armorTier, weaponTier: player.weaponTier, ownedSpells: player.ownedSpells });
+    const stock = makeShopStock(mulberry32((Math.random() * 1e9) | 0), depth, { armorTier: player.armorTier, weaponTier: player.weaponTier });
     floor.shopItems = stock.map((item, i) => ({ x: floor.pedestalXs[i] + 32, y: 590, item }));
   }
   const scale = depthScale(depth);
@@ -128,7 +128,12 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (state === 'play') pauseGame(true); else if (state === 'pause') pauseGame(false);
   }
-  if (state === 'tinker' && (e.code === 'Escape' || e.code === 'Enter')) closeTinker();
+  if (state === 'branna') {
+    if (e.code === 'Escape') closeBranna();
+    else if (e.code === 'ArrowDown' || e.code === 'KeyS') moveBrannaFocus(1);
+    else if (e.code === 'ArrowUp' || e.code === 'KeyW') moveBrannaFocus(-1);
+    else if (e.code === 'Enter' || e.code === 'Space') activateBrannaFocus();
+  }
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
 canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true; });
@@ -621,7 +626,7 @@ function tryInteract() {
     if (nearShaft()) { descendFromShop(); return true; }
     const it = nearShopItem();
     if (it) { buyShopItem(it); return true; }
-    if (nearKeeper()) { openTinker(); return true; }
+    if (nearKeeper()) { openBranna(); return true; }
     return false;
   }
   if (nearPortal()) {
@@ -664,7 +669,7 @@ function takeLoot(l) {
     w.slots++;
     groundLoot = groundLoot.filter(x => x !== l);
     burst(l.x + 16, l.y + 16, 18, '#ffd166', 220, .6, 3.5);
-    toast(`✦ ${w.name} gained a spell slot! (${w.slots} slots) — slot a spell into it anytime with Tab (inventory) or at Branna's.`);
+    toast(`✦ ${w.name} gained a spell slot! (${w.slots} slots) — slot a spell into it anytime with Tab (inventory).`);
     sfx.pickup();
   } else {
     if (!player.ownedSpells.includes(l.spell)) player.ownedSpells.push(l.spell);
@@ -680,7 +685,7 @@ function currentPrompt() {
     if (nearShaft()) return '▼ A / E / USE — Take the shaft down to the next depth';
     const it = nearShopItem();
     if (it) return `✦ A / E / USE — Buy ${it.item.title} · ◈${it.item.price} — ${it.item.desc}`;
-    if (nearKeeper()) return '✦ A / E / USE — Talk to Branna: tinker wand spells';
+    if (nearKeeper()) return '✦ A / E / USE — Talk to Branna: buy spell upgrades';
     return null;
   }
   if (nearPortal() && bossAlive()) return `👑 ${boss.name} guards the portal — defeat it to descend!`;
@@ -844,7 +849,7 @@ function updatePlayer(dt, inp) {
 function enterShop() {
   loadFloor(floor.depth, true);
   sfx.portal();
-  toast('The Between-Floors Shop! Walk to a pedestal and press USE (A / E) to buy. Branna tinkers wands; the shaft on the right goes deeper.');
+  toast('The Between-Floors Shop! Walk to a pedestal and press USE (A / E) to buy. Branna sells upgrades for spells you own; the shaft on the right goes deeper.');
 }
 function descendFromShop() {
   const next = floor.depth + 1;
@@ -906,55 +911,73 @@ function buyShopItem(entry) {
     case 'heal': player.hp = player.maxHp; toast('Fully rested at the shrine. ❤'); break;
   }
 }
-function openTinker() {
-  state = 'tinker'; tinker = { wand: player.wandIndex, bPrev: false, aPrev: false };
+function openBranna() {
+  if (state !== 'play') return;
+  state = 'branna'; branna = { focus: 0, padPrev: {} };
+  keys.clear(); latch.clear();
   $('shop-screen').classList.remove('hidden');
-  sfx.swap();
-  renderTinker();
+  sfx.swap(); renderBranna();
 }
-function closeTinker() {
-  if (state !== 'tinker') return;
+function closeBranna() {
+  if (state !== 'branna') return;
   $('shop-screen').classList.add('hidden');
-  tinker = null; state = 'play'; sfx.swap();
+  branna = null; state = 'play';
+  keys.clear(); latch.clear(); sfx.swap();
 }
-on('btn-tinker-close', closeTinker);
-function renderTinker() {
-  const info = $('tinker-info'), owned = $('owned-spells');
-  const w = player.wands[tinker.wand];
-  info.innerHTML = `Wand ${tinker.wand + 1}: <b>${w.name}</b> — slots [${w.spells.map(sp => spellDisplayName(sp)).join(' + ') || 'empty'}] (${w.spells.length}/${w.slots})<br>Click a slotted spell to remove it, an owned spell to slot it in.`;
-  const swapBtn = document.createElement('button');
-  swapBtn.className = 'spell-chip'; swapBtn.textContent = `⇄ Tinker wand ${tinker.wand === 0 ? 2 : 1}`;
-  swapBtn.onclick = () => { tinker.wand = 1 - tinker.wand; player.wandIndex = tinker.wand; renderTinker(); };
-  info.appendChild(document.createElement('br')); info.appendChild(swapBtn);
-  owned.innerHTML = '';
-  for (const sid of player.ownedSpells) {
-    const chip = document.createElement('button');
-    const baseId = spellBaseId(sid);
-    const exact = w.spells.includes(sid);
-    const byBase = w.spells.find(e2 => spellBaseId(e2) === baseId);
-    chip.className = 'spell-chip' + (exact ? ' equipped' : '');
-    chip.textContent = `${exact ? '✓ ' : ''}${spellDisplayName(sid)}${SPELLS[baseId].kind === 'modifier' ? ' (mod)' : ''}`;
-    chip.title = SPELLS[baseId].desc;
-    chip.onclick = () => {
-      if (exact) {
-        if (w.spells.length <= 1) { toast('A wand needs at least one spell.'); return; }
-        w.spells = w.spells.filter(sp => sp !== sid);
-      } else if (byBase) { toast(`A different level of ${spellDisplayName(byBase)} is slotted — remove it first to swap levels.`); sfx.hit(); return; }
-      else {
-        if (w.spells.length >= w.slots) { toast(`${w.name} has no free slots — remove a spell first.`); sfx.hit(); return; }
-        w.spells.push(sid);
-      }
-      w.castIndex = 0; sfx.swap(); renderTinker();
-    };
-    owned.appendChild(chip);
+on('btn-branna-close', closeBranna);
+function brannaButtons() { return [...document.querySelectorAll('#shop-screen button')]; }
+function applyBrannaFocus() {
+  const btns = brannaButtons();
+  if (branna) branna.focus = clamp(branna.focus, 0, Math.max(0, btns.length - 1));
+  btns.forEach((b, i) => b.classList.toggle('focused', !!branna && i === branna.focus));
+}
+function moveBrannaFocus(d) {
+  if (!branna) return;
+  const btns = brannaButtons(); if (!btns.length) return;
+  branna.focus = (branna.focus + d + btns.length) % btns.length;
+  sfx.swap(); applyBrannaFocus();
+  btns[branna.focus]?.scrollIntoView({ block: 'nearest' });
+}
+function activateBrannaFocus() { brannaButtons()[branna?.focus ?? 0]?.click(); }
+function buyUpgrade(o) {
+  if (player.amber < o.price) { toast(`Not enough amber (◈ ${player.amber}/${o.price})`); sfx.hit(); return; }
+  player.amber -= o.price;
+  if (!player.ownedSpells.includes(o.to)) player.ownedSpells.push(o.to);
+  const w = player.wands[player.wandIndex];
+  const slotted = w.spells.length < w.slots && !w.spells.some(e2 => spellBaseId(e2) === spellBaseId(o.to));
+  if (slotted) w.spells.push(o.to);
+  sfx.buy();
+  toast(`✦ Upgraded! ${spellDisplayName(o.to)} added to your collection${slotted ? ` and slotted into ${w.name}!` : ' — swap levels anytime with Tab (inventory).'}`);
+  renderBranna();
+}
+function renderBranna() {
+  const wrap = $('branna-offers'); wrap.innerHTML = '';
+  const offers = spellUpgrades(player.ownedSpells, floor.depth);
+  if (!offers.length) {
+    wrap.innerHTML = '<p class="hint" style="text-align:center">Nothing left to upgrade — bring me new spells from deeper down, and I will make them sing.</p>';
   }
+  for (const o of offers) {
+    const base = SPELLS[spellBaseId(o.to)];
+    const lvl = spellLevel(o.to);
+    const b = document.createElement('button');
+    b.className = 'shop-item';
+    const cant = player.amber < o.price;
+    b.innerHTML = `<span><span class="si-title">${spellDisplayName(o.from)} → ${spellDisplayName(o.to)}</span><div class="si-desc">${base.desc} · Damage ×${SPELL_DMG_MUL[lvl - 1]}</div></span><span class="si-price${cant ? ' cant' : ''}">◈ ${o.price}</span>`;
+    b.onclick = () => buyUpgrade(o);
+    wrap.appendChild(b);
+  }
+  applyBrannaFocus();
 }
-function updateTinkerPad() { // gamepad B/A closes the tinker panel
-  if (!tinker) return;
+function updateBrannaPad() { // gamepad: D-pad/stick nav + A buy, B/Back/Start close
+  if (!branna) return;
   const pad = readPad(); if (!pad) return;
-  const b = padBtn(pad, 1), a = padBtn(pad, 0);
-  if ((b && !tinker.bPrev) || (a && !tinker.aPrev)) closeTinker();
-  tinker.bPrev = b; tinker.aPrev = a;
+  const dn = padBtn(pad, 13) || (pad.axes[1] || 0) > 0.6, up = padBtn(pad, 12) || (pad.axes[1] || 0) < -0.6;
+  const a = padBtn(pad, 0), back = padBtn(pad, 1) || padBtn(pad, 8) || padBtn(pad, 9);
+  if (dn && !branna.padPrev.dn) moveBrannaFocus(1);
+  if (up && !branna.padPrev.up) moveBrannaFocus(-1);
+  if (a && !branna.padPrev.a) activateBrannaFocus();
+  if (back && !branna.padPrev.back) closeBranna();
+  branna.padPrev = { dn, up, a, back };
 }
 
 // ── Inventory: anytime menu, pauses the game ────────────────────────────────
@@ -1649,8 +1672,8 @@ function frame(now) {
       cam.x = lerp(cam.x, tx, k); cam.y = lerp(cam.y, ty, k * 1.35);
       updateHUD();
     }
-  } else if (state === 'tinker') {
-    updateTinkerPad(); updateFx(dt);
+  } else if (state === 'branna') {
+    updateBrannaPad();
   } else if (state === 'inventory') {
     updateInventoryPad();
   } else if (state === 'title' || state === 'dead') {

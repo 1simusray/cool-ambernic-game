@@ -74,9 +74,8 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
    (more damage, heartier modifiers) that get more common the deeper you go. Spells: Ember Bolt, Fireball (explosive!), Frost Shard, Digging Bolt (weak vs monsters, tears rock at ~75% of a classic Fireball blast)
    (slow), Arc Lightning (chains) + modifiers Scatter / Homing / Pierce / Heavy.
    You carry **two** wands; swap with RB/Q.
-4. **Shop between floors** — the portal leads to a real cavern shop room: walk to a pedestal, press USE to buy (armour / weapons / wands / potions / spells / shrine heal), talk to **Branna the Keeper** behind the counter to tinker. One pedestal always
-   sells a **level-up of a random spell you already own** (e.g. your Fireball
-   → Fireball II) when you have one ready to upgrade. Then take the shaft down. Next-tier
+4. **Shop between floors** — the portal leads to a real cavern shop room: walk to a pedestal, press USE to buy (armour / weapons / wands / potions / spells / shrine heal), talk to **Branna the Keeper** behind the counter to buy **level-ups of spells you own** (e.g. your Fireball
+   → Fireball II). Then take the shaft down. Next-tier
    **armour** (+HP, % reduction), **melee weapons**, fresh **wands**, **potions**
    (LT uses heal, then shield), **spells**, and a shrine heal. **Tinker** there:
    slot any spell you've learned into either wand (Noita-style).

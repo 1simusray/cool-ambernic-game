@@ -1,5 +1,5 @@
 // ── AMBERNIC world: seeded RNG, procedural downward floors, shop stock ────
-import { OFFENSE, MODIFIERS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth, spellEntry, spellDisplayName, spellBaseId, spellLevel } from './data.js';
+import { OFFENSE, MODIFIERS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth, spellEntry, spellDisplayName } from './data.js';
 
 /** Deterministic RNG (mulberry32) so a seed always builds the same floor. */
 export function mulberry32(seed) {
@@ -190,7 +190,7 @@ export function xGap(a, b) {
 }
 
 // ── Shop ────────────────────────────────────────────────────────────────────
-export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0, ownedSpells = [] } = {}) {
+export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0 } = {}) {
   const items = [];
   const price = (base, mul = 1) => Math.round((base + depth * 14) * mul);
   if (armorTier < ARMOR_TIERS.length - 1) {
@@ -205,17 +205,8 @@ export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0, owned
   items.push({ id:'wand', kind:'wand', title:`${wand.name}`, desc:`${wand.rarity} wand · dmg×${wand.damageMul} · ${wand.castRate}/s`, price: price(70, 0.8 + wand.damageMul * 0.5), wand });
   items.push({ id:'potion-heal', kind:'potion-heal', title:'Heal Potion', desc:'Restore 45 HP (LT / R)', price: price(18) });
   items.push({ id:'potion-shield', kind:'potion-shield', title:'Aegis Draught', desc:'+40 shield (LT / R when healthy)', price: price(22) });
-  // Branna's spell ware: usually a level-up of a random spell you already own
-  // (next level up, if you don't have that level yet); otherwise a random spell (possibly leveled).
-  const upgradable = ownedSpells.filter(e => spellLevel(e) < 3 && !ownedSpells.includes(`${spellBaseId(e)}#${spellLevel(e) + 1}`));
-  if (upgradable.length) {
-    const cur = pick(rng, upgradable);
-    const entry = `${spellBaseId(cur)}#${spellLevel(cur) + 1}`;
-    items.push({ id:'spell-upgrade', kind:'spell', title:`Upgrade: ${spellDisplayName(entry)}`, desc:`You own ${spellDisplayName(cur)} — level it up!`, price: price(30 + spellLevel(cur) * 45), spell: entry, upgradeFrom: cur });
-  } else {
-    const entry = spellEntry(rng, depth, pick(rng, [...OFFENSE, ...MODIFIERS]));
-    items.push({ id:'spell', kind:'spell', title:`Spell: ${spellDisplayName(entry)}`, desc:'Add to your collection; slot it into a wand below', price: price(30), spell: entry });
-  }
+  const entry = spellEntry(rng, depth, pick(rng, [...OFFENSE, ...MODIFIERS]));
+  items.push({ id:'spell', kind:'spell', title:`Spell: ${spellDisplayName(entry)}`, desc:'Add to your collection; slot it into a wand with Tab (inventory)', price: price(30), spell: entry });
   items.push({ id:'heal', kind:'heal', title:'Rest at the Shrine', desc:'Restore all HP', price: price(15) });
   return items;
 }

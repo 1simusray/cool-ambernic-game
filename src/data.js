@@ -90,6 +90,17 @@ const BOSS_WANDS = {
   amberlord:   { name:'Amberlord Crown Wand',   spells:['lightning', 'scatter', 'heavy', 'homing'], damageMul:2.3, castRate:3.0, manaCost:14, spread:8,  color:'#ffd166' },
 };
 /** Boss loot roll: 50% signature wand, 50% a wand spell slot. */
+export function spellUpgrades(ownedSpells, depth) {
+  const out = [];
+  for (const e of ownedSpells) {
+    const lvl = spellLevel(e);
+    if (lvl >= 3) continue;
+    const to = `${spellBaseId(e)}#${lvl + 1}`;
+    if (ownedSpells.includes(to)) continue; // already own that level
+    out.push({ from: e, to, price: Math.round(30 + lvl * 45 + depth * 14) });
+  }
+  return out;
+}
 export function bossDropKind(rng) { return rng() < 0.5 ? 'spellslot' : 'wand'; }
 
 /** The signature wand a boss drops — themed on its power, grows slightly with depth. */

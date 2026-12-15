@@ -21,6 +21,7 @@ button{font-family:inherit;cursor:pointer;color:var(--ink)}
 .fill.mana{background:linear-gradient(180deg,#a5e3ff,var(--mana))}
 .fill.shield{background:linear-gradient(180deg,#d6f6ff,var(--shield))}
 .fill.fly{background:linear-gradient(180deg,#e6fff5,#5eead4)}
+#branna-offers{display:flex;flex-direction:column;gap:8px;margin:12px 0}
 .inv-stats{text-align:center;line-height:1.6;font-size:13px;margin-bottom:10px;color:var(--ink)}
 .wand-card.equipped{border-color:var(--amber);background:rgba(255,184,77,.12)}
 .inv-consumables{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:12px 0 4px}
