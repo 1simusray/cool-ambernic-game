@@ -88,6 +88,9 @@ const BOSS_WANDS = {
   gloamshade:  { name:"Gloamshade's Maw",       spells:['bolt', 'scatter', 'pierce', 'homing'],   damageMul:1.45, castRate:3.6, manaCost:10, spread:9,  color:'#b388ff' },
   amberlord:   { name:'Amberlord Crown Wand',   spells:['lightning', 'scatter', 'heavy', 'homing'], damageMul:2.3, castRate:3.0, manaCost:14, spread:8,  color:'#ffd166' },
 };
+/** Boss loot roll: 50% signature wand, 50% a wand spell slot. */
+export function bossDropKind(rng) { return rng() < 0.5 ? 'spellslot' : 'wand'; }
+
 /** The signature wand a boss drops — themed on its power, grows slightly with depth. */
 export function makeBossWand(bossId, depth = 1) {
   const t = BOSS_WANDS[bossId] || BOSS_WANDS.embermaw;

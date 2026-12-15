@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, wandLoadout, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, bossDropKind, wandLoadout, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
@@ -92,6 +92,7 @@ function loadFloor(depth, shopFloor = false) {
   projectiles = []; particles = []; texts = [];
   pickups = floor.chests.map(c => ({ ...c, kind:'chest' })); // chests live in pickups list too? no — kept separate below
   pickups = [];
+  if (shopFloor) { lavaGrid = null; lavaSet.clear(); } else initLava();
   player.x = floor.spawn.x; player.y = floor.spawn.y; player.vx = 0; player.vy = 0; player.facing = 1;
   cam.x = clamp(player.x - viewW() / 2, 0, Math.max(0, floor.width - viewW()));
   cam.y = clamp(player.y - viewH() / 2, 0, Math.max(0, floor.height - viewH()));
@@ -339,8 +340,13 @@ function killEnemy(e) {
     for (let i = 0; i < n; i++) pickups.push({ kind: 'amber', x: e.x + e.w / 2, y: e.y + e.h / 2, vx: rr(Math.random, -260, 260), vy: rr(Math.random, -420, -80), val: 1, t: Math.random() * 10 });
     pickups.push({ kind: 'heart', x: e.x + e.w / 2 - 30, y: e.y + e.h / 2, vx: -60, vy: -240, val: 30, t: 0 });
     pickups.push({ kind: 'potion-heal', x: e.x + e.w / 2 + 30, y: e.y + e.h / 2, vx: 60, vy: -240, val: 1, t: 0 });
-    groundLoot.push({ kind: 'wand', boss: true, x: e.x + e.w / 2 - 16, y: e.y + e.h - 44, wand: bw, t: 0 });
-    toast(`👑 ${e.name} defeated! Its power lives on — claim the ${bw.name}!`);
+    if (bossDropKind(Math.random) === 'spellslot') {
+      groundLoot.push({ kind: 'spellslot', boss: true, x: e.x + e.w / 2 - 16, y: e.y + e.h - 44, t: 0 });
+      toast(`👑 ${e.name} defeated! A wand spell slot drops — equip a wand and press USE on it!`);
+    } else {
+      groundLoot.push({ kind: 'wand', boss: true, x: e.x + e.w / 2 - 16, y: e.y + e.h - 44, wand: bw, t: 0 });
+      toast(`👑 ${e.name} defeated! Its power lives on — claim the ${bw.name}!`);
+    }
     return;
   }
   burst(e.x + e.w/2, e.y + e.h/2, 22, e.color, 320, 0.7, 4);
@@ -362,6 +368,7 @@ function damageTerrain(x, y, depth, radius = 10) {
   }
   if (carved) {
     if (floor.platforms.some(p2 => p2.dead)) floor.platforms = floor.platforms.filter(p2 => !p2.dead);
+    solidDirty = true;
     burst(x, y, 7, '#9a744a', 170, .35, 2.5); shake = Math.max(shake, 1.5);
   }
   return carved;
@@ -630,6 +637,14 @@ function takeLoot(l) {
     for (const s of taken.spells) if (!player.ownedSpells.includes(s)) player.ownedSpells.push(s);
     toast(`${l.boss ? '👑 Boss power claimed! ' : ''}Picked up ${taken.name} (${taken.rarity}) — ${describeWand(taken)}`);
     sfx.pickup();
+  } else if (l.kind === 'spellslot') {
+    const w = player.wands[player.wandIndex];
+    if (w.slots >= 6) { toast(`${w.name} already has the max 6 spell slots — equip your other wand (Q) and try again.`); sfx.hit(); return; }
+    w.slots++;
+    groundLoot = groundLoot.filter(x => x !== l);
+    burst(l.x + 16, l.y + 16, 18, '#ffd166', 220, .6, 3.5);
+    toast(`✦ ${w.name} gained a spell slot! (${w.slots} slots) — slot a spell into it anytime with Tab (inventory) or at Branna's.`);
+    sfx.pickup();
   } else {
     if (!player.ownedSpells.includes(l.spell)) player.ownedSpells.push(l.spell);
     const w = player.wands[player.wandIndex];
@@ -651,8 +666,91 @@ function currentPrompt() {
   if (nearPortal()) return '▼ A / E / USE — Enter the between-floors shop';
   if (nearChest()) return '✦ A / E / USE — Open chest';
   const l = nearLoot();
-  if (l) return l.kind === 'wand' ? `✦ A / E / USE — Take ${l.wand.name}` : `✦ A / E / USE — Learn ${SPELLS[l.spell].name}`;
+  if (l) return l.kind === 'wand' ? `✦ A / E / USE — Take ${l.wand.name}` : l.kind === 'spellslot' ? `✦ A / E / USE — Add a spell slot to equipped ${player.wands[player.wandIndex].name}` : `✦ A / E / USE — Learn ${SPELLS[l.spell].name}`;
   return null;
+}
+
+// ── Lava: a little cellular liquid. Pools hold still while their rock
+// supports them; dig the support away and the lava falls and spreads. ──
+const CELL = 12;
+let lavaGrid = null, solidGrid = null, lavaSet = new Set(), lavaCols = 0, lavaRows = 0, solidDirty = true, lavaAcc = 0;
+function buildSolidGrid() {
+  solidGrid = new Uint8Array(lavaCols * lavaRows);
+  for (const p of floor.platforms) {
+    const x0 = Math.max(0, Math.floor(p.x / CELL)), x1 = Math.min(lavaCols - 1, Math.floor((p.x + p.w - 1) / CELL));
+    const y0 = Math.max(0, Math.floor(p.y / CELL)), y1 = Math.min(lavaRows - 1, Math.floor((p.y + p.h - 1) / CELL));
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      const cx = tx * CELL + CELL / 2, cy = ty * CELL + CELL / 2;
+      if (cx >= p.x && cx < p.x + p.w && cy >= p.y && cy < p.y + p.h) solidGrid[ty * lavaCols + tx] = 1;
+    }
+  }
+  solidDirty = false;
+}
+function setLava(tx, ty, on) {
+  if (tx < 0 || tx >= lavaCols || ty < 0 || ty >= lavaRows) return;
+  const idx = ty * lavaCols + tx;
+  lavaGrid[idx] = on ? 1 : 0;
+  if (on) lavaSet.add(idx); else lavaSet.delete(idx);
+}
+const lavaAt = (tx, ty) => !!lavaGrid && tx >= 0 && tx < lavaCols && ty >= 0 && ty < lavaRows && lavaGrid[ty * lavaCols + tx] === 1;
+const solidAt = (tx, ty) => ty < 0 || tx < 0 || tx >= lavaCols || ty >= lavaRows || solidGrid[ty * lavaCols + tx] === 1;
+const cellFree = (tx, ty) => !solidAt(tx, ty) && !lavaAt(tx, ty);
+function initLava() {
+  lavaCols = Math.ceil(floor.width / CELL); lavaRows = Math.ceil(floor.height / CELL);
+  lavaGrid = new Uint8Array(lavaCols * lavaRows); lavaSet = new Set(); lavaAcc = 0;
+  solidDirty = true; buildSolidGrid();
+  for (const pool of floor.lava || []) {
+    const x0 = Math.floor(pool.x / CELL), x1 = Math.floor((pool.x + pool.w - 1) / CELL);
+    const y0 = Math.floor(pool.y / CELL), y1 = Math.floor((pool.y + pool.h - 1) / CELL);
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      const cx = tx * CELL + CELL / 2, cy = ty * CELL + CELL / 2;
+      if (cx >= pool.x && cx < pool.x + pool.w && cy >= pool.y && cy < pool.y + pool.h) setLava(tx, ty, true);
+    }
+  }
+}
+function stepLava() {
+  const order = [...lavaSet].sort((a, b) => ((b / lavaCols) | 0) - ((a / lavaCols) | 0)); // lower cells first
+  for (const idx of order) {
+    if (!lavaGrid[idx]) continue;
+    const tx = idx % lavaCols, ty = (idx / lavaCols) | 0;
+    if (cellFree(tx, ty + 1)) { setLava(tx, ty, false); setLava(tx, ty + 1, true); continue; }
+    const dir0 = Math.random() < 0.5 ? 1 : -1;
+    let moved = false;
+    for (const d of [dir0, -dir0]) {
+      if (cellFree(tx + d, ty + 1) && cellFree(tx + d, ty)) { setLava(tx, ty, false); setLava(tx + d, ty + 1, true); moved = true; break; }
+    }
+    if (moved) continue;
+    for (const d of [dir0, -dir0]) { // sideways dispersion over an edge, then it falls next tick
+      for (const st of [2, 1]) {
+        const nx = tx + d * st;
+        if (cellFree(nx, ty) && !solidAt(nx, ty + 1) && !lavaAt(nx, ty + 1)) { setLava(tx, ty, false); setLava(nx, ty, true); moved = true; break; }
+      }
+      if (moved) break;
+    }
+  }
+}
+function updateLava(dt) {
+  if (!lavaGrid) return;
+  if (solidDirty) buildSolidGrid();
+  lavaAcc += dt;
+  while (lavaAcc >= 0.03) { lavaAcc -= 0.03; if (lavaSet.size) stepLava(); }
+}
+function playerInLava() {
+  if (!lavaGrid) return false;
+  const pts = [[player.x + 3, player.y + player.h + 2], [player.x + player.w / 2, player.y + player.h + 2], [player.x + player.w - 3, player.y + player.h + 2], [player.x + player.w / 2, player.y + player.h - 4]];
+  return pts.some(([x, y]) => lavaAt(Math.floor(x / CELL), Math.floor(y / CELL)));
+}
+function drawLava() {
+  if (!lavaGrid) return;
+  for (const idx of lavaSet) {
+    const tx = idx % lavaCols, ty = (idx / lavaCols) | 0;
+    const x = tx * CELL, y = ty * CELL;
+    if (x + CELL < cam.x - 20 || x > cam.x + viewW() + 20 || y + CELL < cam.y - 20 || y > cam.y + viewH() + 20) continue;
+    const surf = !lavaAt(tx, ty - 1);
+    ctx.fillStyle = surf ? '#ff8a2e' : '#d94f16';
+    ctx.fillRect(x, y, CELL, CELL);
+    if (surf) { ctx.fillStyle = '#ffd166'; ctx.fillRect(x, y, CELL, 4); }
+  }
 }
 
 // ── Player update ───────────────────────────────────────────────────────────
@@ -708,8 +806,8 @@ function updatePlayer(dt, inp) {
   }
   if (inp.potionPressed) usePotion();
 
-  // Lava
-  for (const l of floor.lava) if (overlap(p, l) && p.hurtCd <= 0) { damagePlayer(16, p.x); p.vy = -560; }
+  // Lava (liquid cells)
+  if (playerInLava() && p.hurtCd <= 0) { damagePlayer(16, p.x); p.vy = -560; }
   if (p.y > floor.height + 120) { p.y = floor.height - 200; p.vy = 0; damagePlayer(10, p.x); }
 
   p.aimAngle = aimAngle(inp);
@@ -1131,15 +1229,7 @@ function drawPlatforms() {
     }
   }
   if (floor.spawnMeta && !floor.isShop) { const sm = floor.spawnMeta; screenTexts.push({ wx: sm.slopeFrom.x + 36, wy: sm.slopeFrom.y - 10, txt: '▼ DESCEND ▼', size: 12, color: '#ffd166', bold: true, align: 'left' }); }
-  // lava
-  for (const l of floor.lava) {
-    if (l.x + l.w < cam.x || l.x > cam.x + viewW()) continue;
-    const g = ctx.createLinearGradient(0, l.y, 0, l.y + 26);
-    g.addColorStop(0, '#ffd166'); g.addColorStop(0.4, '#ff7b3d'); g.addColorStop(1, '#c22e0e');
-    ctx.fillStyle = g; ctx.fillRect(l.x, l.y, l.w, 14);
-    ctx.fillStyle = 'rgba(255,220,120,.9)';
-    for (let i = 0; i < l.w / 18; i++) { const bx = l.x + 6 + i * 18 + Math.sin(time * 3 + i) * 4; ctx.beginPath(); ctx.arc(bx, l.y + 3, 2.2, 0, 7); ctx.fill(); }
-  }
+  drawLava();
   // torches
   for (const t of floor.torches) {
     if (t.x < cam.x - 30 || t.x > cam.x + viewW() + 30) continue;
@@ -1309,11 +1399,15 @@ function drawPickups() {
       ctx.strokeStyle = '#c98a4b'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(l.x + 6, l.y + 26 + bob); ctx.lineTo(l.x + 24, l.y + 8 + bob); ctx.stroke();
       ctx.fillStyle = '#ffd166'; ctx.font = '17px serif'; ctx.fillText('✦', l.x + 27, l.y + 12 + bob);
       ctx.font = '12px serif'; ctx.fillText('✦', l.x + 6, l.y + 10 + bob);
+    } else if (l.kind === 'spellslot') { // little wand with a + badge
+      ctx.strokeStyle = '#c98a4b'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(l.x + 6, l.y + 27 + bob); ctx.lineTo(l.x + 23, l.y + 9 + bob); ctx.stroke();
+      ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(l.x + 24, l.y + 9 + bob, 8, 0, 7); ctx.fill();
+      ctx.fillStyle = '#231300'; ctx.fillRect(l.x + 23, l.y + 3 + bob, 2, 12); ctx.fillRect(l.x + 18, l.y + 8 + bob, 12, 2);
     } else { // parchment scroll
       ctx.fillStyle = '#e8d9b0'; ctx.fillRect(l.x + 6, l.y + 8 + bob, 20, 22); ctx.fillStyle = '#8be9ff'; ctx.fillRect(l.x + 6, l.y + 8 + bob, 20, 5);
       ctx.fillStyle = '#6b5636'; ctx.fillRect(l.x + 9, l.y + 18 + bob, 14, 2); ctx.fillRect(l.x + 9, l.y + 23 + bob, 14, 2);
     }
-    screenTexts.push({ wx: l.x + 16, wy: l.y + 44 + bob, txt: l.kind === 'wand' ? l.wand.name : SPELLS[l.spell].name, size: 13, color: '#ffd166', bold: true });
+    screenTexts.push({ wx: l.x + 16, wy: l.y + 44 + bob, txt: l.kind === 'wand' ? l.wand.name : l.kind === 'spellslot' ? 'Spell Slot +1' : SPELLS[l.spell].name, size: 13, color: '#ffd166', bold: true });
   }
 }
 function drawEnemy(e) {
@@ -1510,6 +1604,7 @@ function frame(now) {
       enemies = enemies.filter(e => e.hp > 0);
       updateProjectiles(dt);
       updatePickups(dt);
+      updateLava(dt);
       updateFx(dt);
       // camera follow (no x overshoot beyond walls)
       const tx = clamp(player.x + player.w/2 - viewW()/2, 0, Math.max(0, floor.width - viewW()));
@@ -1545,6 +1640,8 @@ window.__ambernic = {
   get boss() { return boss; },
   get enemies() { return enemies; },
   get groundLoot() { return groundLoot; },
+  lavaInfo() { if (!lavaGrid) return null; let mn = 1e9, mx = -1; for (const i of lavaSet) { const r = (i / lavaCols) | 0; mn = Math.min(mn, r); mx = Math.max(mx, r); } return { count: lavaSet.size, minRow: mn, maxRow: mx }; },
+  lavaCells() { return lavaGrid ? [...lavaSet].map(i => [i % lavaCols, (i / lavaCols) | 0]) : []; },
 };
 
 // Boot: ambient floor behind the title screen

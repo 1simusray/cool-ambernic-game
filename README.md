@@ -60,11 +60,13 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
    walls of a massive cavern drops to a
    portal at the bottom — guarded by the floor's **boss**: slay it to open
    the way and claim its signature wand, themed on its power (the Amberlord
-   every 5th floor). Greedy side-alcoves hide chests (amber, potions,
+   every 5th floor). Bosses drop either their wand or (50%) a **wand spell
+   slot** — equip a wand and press USE on it to permanently add a slot (max 6). Greedy side-alcoves hide chests (amber, potions,
    wands, spells).
-   Your spells chip away at ridge rock and cave floor a little with every
-   hit (Fireball carves craters) — sustained fire digs right through; the
-   cavern's side walls, roof and the boss's floor are bedrock and cannot be dug.
+   Your spells chip away at ridge rock a little with every hit — sustained
+   fire digs tunnels through ridges; the cavern's side walls, roof and the
+   boss's floor are bedrock and cannot be dug. Lava pools are liquid: dig
+   their supports away and the lava flows out and finds new pools below.
 2. **Fight** — Crawlers patrol & hop at you, Gloom Bats dive, Spitter Maws
    shoot. Elites (👑) are worth triple amber.
 3. **Loot wands** — every wand has damage ×, cast rate, mana cost, spread and

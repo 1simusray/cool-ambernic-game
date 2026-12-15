@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, depthScale, makeWand, makeBossWand, bossForDepth, wandLoadout, paletteForDepth } from '../src/data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, paletteForDepth } from '../src/data.js';
 import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
@@ -141,4 +141,11 @@ test('boss cycle and signature wands', () => {
     assert.ok(w.spells.length >= 3);
     for (const sp of w.spells) assert.ok(SPELLS[sp], sp);
   }
+});
+
+test('boss drop roll yields wand or spellslot', () => {
+  assert.equal(bossDropKind(() => 0.01), 'spellslot');
+  assert.equal(bossDropKind(() => 0.99), 'wand');
+  const f = createFloor(2, 5);
+  assert.ok(Array.isArray(f.lava));
 });

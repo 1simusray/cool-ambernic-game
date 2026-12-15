@@ -99,6 +99,8 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
     if (rng() < 0.3) { const lw = rand(rng, 60, 100), lx = p.x + rand(rng, 10, Math.max(11, p.w - 95)); lava.push({ x: lx, y: surfaceYAt(p, lx + lw / 2) - 10, w: lw, h: 10 }); }
   }
 
+  if (rng() < 0.65) lava.push({ x: rand(rng, 240, 620), y: bottom.y - 10, w: rand(rng, 120, 220), h: 10 }); // boss-floor pool
+
   // Torches mounted on the wall faces.
   const torches = [];
   for (const sg of wallL) if (rng() < 0.55) torches.push({ x: sg.w - 14, y: sg.y + rand(rng, 30, Math.max(31, sg.h - 70)) });
