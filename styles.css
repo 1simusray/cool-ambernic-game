@@ -111,3 +111,13 @@ body:not(.touch) #touch{display:none}
 .spell-chip:active{transform:scale(.95)}
 .shop-actions{text-align:center;position:sticky;bottom:-16px;background:var(--panel);padding:10px 0 4px;border-top:1px solid var(--line)}
 @media (max-width:640px){ .wand-info{display:none} .panel{padding:16px} }
+/* Short screens (RG handhelds, landscape phones): shrink the on-screen
+   controls so the playfield stays visible. */
+@media (max-width:900px){ #boss-bar{top:calc(env(safe-area-inset-top,0px) + 86px); width:min(520px,86vw)} }
+@media (max-height:500px){
+  .dpad{transform:scale(.78); transform-origin:bottom left}
+  .touch-btns{transform:scale(.82); transform-origin:bottom right}
+  .hud-buttons button{font-size:13px; padding:2px 6px}
+  .bar{height:13px}
+  .bar.thin{height:8px}
+}

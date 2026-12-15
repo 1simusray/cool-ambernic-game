@@ -20,14 +20,23 @@ const worldCanvas = document.createElement('canvas'), ctx = worldCanvas.getConte
 let DPR = 1, VW = 0, VH = 0, zoom = 1, RS = 1;
 const PIXEL = 4; // render at 1/4 resolution, upscaled chunky (CSS pixelated) = pixel-art look
 function resize() {
-  DPR = Math.min(2, window.devicePixelRatio || 1);
+  const vv = window.visualViewport;
+  VW = Math.round(vv?.width || window.innerWidth); VH = Math.round(vv?.height || window.innerHeight);
+  // RG-class handhelds / phones in small windows: cap DPR at 1.5 — the
+  // full-res pass is the expensive part, and chunky pixels hide it.
+  DPR = Math.min(window.devicePixelRatio || 1, (VW < 820 && VH < 820) ? 1.5 : 2);
   RS = DPR / PIXEL;
-  VW = window.innerWidth; VH = window.innerHeight;
   canvas.width = Math.ceil(VW * DPR); canvas.height = Math.ceil(VH * DPR);
   worldCanvas.width = Math.ceil(VW * RS); worldCanvas.height = Math.ceil(VH * RS);
-  zoom = clamp(VW / 960, 0.52, 1.15);
+  // Fit a ~880x500 design view into BOTH dimensions, so portrait and
+  // square (RG Cube etc.) screens always show the full design width
+  // instead of cropping sides or shrinking to a letterbox.
+  zoom = clamp(Math.min(VW / 880, VH / 500), 0.36, 1.15);
 }
-window.addEventListener('resize', resize); resize();
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+window.visualViewport?.addEventListener('resize', resize);
+resize();
 
 // ── Game state ──────────────────────────────────────────────────────────────
 let state = 'title'; // title | play | frank | inventory | pause | dead
@@ -164,17 +173,31 @@ window.addEventListener('mouseup', () => mouse.down = false);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('pointerdown', unlockAudio, { passive:true });
 
-function readPad() {
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  for (const p of pads) if (p && p.connected) return p;
-  return null;
+// RG/Android handhelds often enumerate several pads (built-in controls,
+// virtual pads, a spare Bluetooth pad...). Merge them all: buttons of ANY
+// pad count, sticks take the largest deflection of any pad.
+function readPads() {
+  if (!navigator.getGamepads) return [];
+  return [...navigator.getGamepads()].filter(p => p && p.connected);
 }
-function padBtn(pad, i) { return !!(pad && pad.buttons[i]?.pressed); }
+function readPad() {
+  const pads = readPads();
+  return pads.sort((a, b) => (b.buttons?.length || 0) - (a.buttons?.length || 0))[0] || null;
+}
+function padBtn(pad, i) {
+  if (pad?.buttons?.[i]?.pressed) return true;
+  return readPads().some(p => p !== pad && p.buttons?.[i]?.pressed);
+}
+function padAxis(index) {
+  let best = 0;
+  for (const p of readPads()) { const v = p.axes[index] || 0; if (Math.abs(v) > Math.abs(best)) best = v; }
+  return best;
+}
 
 function readInput() {
   const pad = readPad();
-  const ax = pad ? (pad.axes[0] || 0) : 0, ay = pad ? (pad.axes[1] || 0) : 0;
-  const rax = pad ? (pad.axes[2] || 0) : 0, ray = pad ? (pad.axes[3] || 0) : 0;
+  const ax = padAxis(0), ay = padAxis(1);
+  const rax = padAxis(2), ray = padAxis(3);
   const left  = code('KeyA') || code('ArrowLeft')  || touchActs.has('left')  || padBtn(pad,14) || ax < -0.25;
   const right = code('KeyD') || code('ArrowRight') || touchActs.has('right') || padBtn(pad,15) || ax >  0.25;
   const up    = code('KeyW') || code('ArrowUp')    || touchActs.has('up')    || padBtn(pad,12) || ay < -0.45;
@@ -182,9 +205,9 @@ function readInput() {
   return {
     left, right, up, down,
     moveX: (right ? 1 : 0) - (left ? 1 : 0) || ax,
-    jumpHeld: code('Space') || code('KeyW') || touchActs.has('jump') || padBtn(pad,0),
+    jumpHeld: code('Space') || code('KeyW') || code('Enter') || code('NumpadEnter') || touchActs.has('jump') || padBtn(pad,0),
     jumpPressed: false, // filled below via edge compare
-    castHeld: mouse.down || code('KeyJ') || touchActs.has('cast') || padBtn(pad,7), // RT
+    castHeld: mouse.down || code('KeyJ') || code('KeyL') || touchActs.has('cast') || padBtn(pad,7), // RT
     meleePressed: false,
     dashPressed: false,
     swapPressed: false,
@@ -194,12 +217,12 @@ function readInput() {
     invPressed: false,
     _pad: pad, _rax: rax, _ray: ray,
     _raw: {
-      jump: code('Space') || code('KeyW') || touchActs.has('jump') || padBtn(pad,0) || latch.has('Space') || latch.has('KeyW'),
-      melee: code('KeyF') || code('KeyX') || touchActs.has('melee') || padBtn(pad,2) || latch.has('KeyF') || latch.has('KeyX'),
+      jump: code('Space') || code('KeyW') || code('Enter') || code('NumpadEnter') || touchActs.has('jump') || padBtn(pad,0) || latch.has('Space') || latch.has('KeyW') || latch.has('Enter'),
+      melee: code('KeyF') || code('KeyX') || code('KeyZ') || touchActs.has('melee') || padBtn(pad,2) || latch.has('KeyF') || latch.has('KeyX') || latch.has('KeyZ'),
       dash: code('ShiftLeft') || code('ShiftRight') || code('KeyK') || touchActs.has('dash') || padBtn(pad,1) || padBtn(pad,4) || latch.has('ShiftLeft') || latch.has('ShiftRight') || latch.has('KeyK'),
       swap: code('KeyQ') || touchActs.has('swap') || padBtn(pad,5) || padBtn(pad,3) || latch.has('KeyQ'),
       potion: code('KeyR') || touchActs.has('potion') || padBtn(pad,6) || latch.has('KeyR'), // LT
-      interact: code('KeyE') || touchActs.has('use') || padBtn(pad,0) || latch.has('KeyE'),
+      interact: code('KeyE') || code('Enter') || touchActs.has('use') || padBtn(pad,0) || latch.has('KeyE') || latch.has('Enter'),
       pause: padBtn(pad,9),
       inv: padBtn(pad,8) || latch.has('Tab') || latch.has('KeyI'),
     },
