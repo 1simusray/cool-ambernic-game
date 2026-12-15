@@ -15,11 +15,13 @@ const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h 
 const rr = (rng, lo, hi) => lo + rng() * (hi - lo);
 
 const canvas = $('game'), ctx = canvas.getContext('2d');
-let DPR = 1, VW = 0, VH = 0, zoom = 1;
+let DPR = 1, VW = 0, VH = 0, zoom = 1, RS = 1;
+const PIXEL = 3; // render at 1/3 resolution, upscaled chunky (CSS pixelated) = pixel-art look
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
+  RS = DPR / PIXEL;
   VW = window.innerWidth; VH = window.innerHeight;
-  canvas.width = VW * DPR; canvas.height = VH * DPR;
+  canvas.width = Math.ceil(VW * RS); canvas.height = Math.ceil(VH * RS);
   zoom = clamp(VW / 960, 0.52, 1.15);
 }
 window.addEventListener('resize', resize); resize();
@@ -773,6 +775,31 @@ function drawPlatforms() {
     ctx.fillStyle = 'rgba(0,0,0,.28)';
     const n = Math.floor(p.w / 90);
     for (let i = 0; i < n; i++) { const hsh = mulberry32(p.x * 3 + p.y + i * 97)(); ctx.fillRect(p.x + 14 + i * 90 + hsh * 30, p.y + 13, 18 + hsh * 22, 4); }
+    // pixel-art tiles: seams every 16px, speckled stone pixels, dark base row
+    ctx.fillStyle = 'rgba(0,0,0,.22)';
+    for (let tx = p.x + 14; tx < p.x + p.w - 6; tx += 16) ctx.fillRect(tx, p.y + 7, 2, Math.min(11, p.h - 7));
+    const speck = Math.floor(p.w / 44);
+    for (let i = 0; i < speck; i++) {
+      const hsh = mulberry32(p.x * 11 + p.y * 5 + i * 57)();
+      ctx.fillStyle = hsh > 0.5 ? pal.rockTop : 'rgba(0,0,0,.4)'; ctx.globalAlpha = 0.55;
+      ctx.fillRect(p.x + 8 + i * 44 + hsh * 26, p.y + 12 + Math.floor(hsh * 83) % Math.max(4, p.h - 16), 5, 4);
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(p.x, p.y + p.h - 5, p.w, 5);
+    // glowing crystal cluster growing off some platforms
+    const ch = mulberry32(p.x * 7 + p.y * 13)();
+    if (ch > 0.42 && p.type !== 'bottom' && p.w > 150) {
+      const cxp = p.x + 24 + ch * (p.w - 48);
+      const cols = ['#5eead4', '#c9a7ff', '#8be9ff', '#ffb84d'];
+      const col = cols[Math.floor(mulberry32(p.x + p.y)() * 4)];
+      const pulse = 0.75 + Math.sin(time * 2.5 + cxp) * 0.25;
+      ctx.globalAlpha = pulse; ctx.fillStyle = col;
+      for (const [dx, hh, ww] of [[-7, 11, 6], [0, 18, 8], [8, 13, 6]]) {
+        ctx.beginPath(); ctx.moveTo(cxp + dx - ww / 2, p.y); ctx.lineTo(cxp + dx, p.y - hh); ctx.lineTo(cxp + dx + ww / 2, p.y); ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(cxp - 1, p.y - 20, 3, 3);
+      ctx.globalAlpha = 1;
+    }
     if (p.type === 'spawn') { ctx.fillStyle = '#ffd166'; ctx.font = '11px monospace'; ctx.fillText('▼ DESCEND ▼', p.x + 12, p.y - 8); }
   }
   // lava
@@ -864,11 +891,15 @@ function drawEnemy(e) {
     for (let i = 0; i < 3; i++) { const lx = e.x + 6 + i * (e.w/3), sw = Math.sin(e.t * 14 + i) * 4; ctx.beginPath(); ctx.moveTo(lx, e.y + e.h * 0.85); ctx.lineTo(lx + sw, e.y + e.h + 3); ctx.stroke(); }
     ctx.fillStyle = '#120c1e'; ctx.beginPath(); ctx.arc(e.x + e.w/2 + e.dir * 5, e.y + e.h * 0.5, 4.5, 0, 7); ctx.fill();
     ctx.fillStyle = '#ff5a6e'; ctx.beginPath(); ctx.arc(e.x + e.w/2 + e.dir * 5, e.y + e.h * 0.5, 2, 0, 7); ctx.fill();
+    // mottled spots
+    ctx.fillStyle = 'rgba(0,0,0,.35)';
+    ctx.fillRect(e.x + e.w * 0.25, e.y + e.h * 0.62, 5, 4); ctx.fillRect(e.x + e.w * 0.68, e.y + e.h * 0.7, 4, 3); ctx.fillRect(e.x + e.w * 0.45, e.y + e.h * 0.8, 4, 3);
   } else if (e.kind === 'bat') {
     const flap = Math.sin(e.t * 18) * 0.55;
     ctx.save(); ctx.translate(e.x + e.w/2, e.y + e.h/2);
     for (const s of [-1, 1]) { ctx.save(); ctx.scale(s, 1); ctx.rotate(-flap * 0.5); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(e.w * 0.75, -6); ctx.lineTo(e.w * 0.55, 7); ctx.lineTo(e.w * 0.25, 3); ctx.closePath(); ctx.fill(); ctx.restore(); }
     ctx.beginPath(); ctx.ellipse(0, 0, e.w * 0.3, e.h * 0.42, 0, 0, 7); ctx.fill();
+    ctx.fillRect(-8, -e.h * 0.55, 4, 6); ctx.fillRect(4, -e.h * 0.55, 4, 6); // ears
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(-4.5, -2, 2.6, 0, 7); ctx.arc(4.5, -2, 2.6, 0, 7); ctx.fill();
     ctx.fillStyle = '#120c1e'; ctx.beginPath(); ctx.arc(-4.5, -2, 1.3, 0, 7); ctx.arc(4.5, -2, 1.3, 0, 7); ctx.fill();
     ctx.restore();
@@ -895,6 +926,13 @@ function drawPlayer() {
   ctx.fillStyle = '#5a3d99';
   ctx.beginPath(); ctx.moveTo(-11, 19); ctx.lineTo(-9, -8); ctx.quadraticCurveTo(0, -20, 9, -8); ctx.lineTo(11, 19); ctx.quadraticCurveTo(0, 24, -11, 19); ctx.fill();
   ctx.fillStyle = '#7a5ea8'; ctx.beginPath(); ctx.moveTo(-11, 19); ctx.lineTo(-9, -8); ctx.quadraticCurveTo(0, -20, 9, -8); ctx.lineTo(11, 19); ctx.closePath(); ctx.globalAlpha *= 0.5; ctx.fill(); ctx.globalAlpha = blink ? 0.45 : 1;
+  // pixel scarf (flutters behind) + belt studs
+  ctx.fillStyle = '#e05252';
+  const flutter = Math.sin(time * 9) * 2;
+  ctx.fillRect(-p.facing * 8 - 7, -5 + flutter * 0.3, 8, 4);
+  ctx.fillRect(-p.facing * 8 - 10, -3 + flutter, 5, 3);
+  ctx.fillRect(-6, -3, 12, 4);
+  ctx.fillStyle = '#ffd166'; ctx.fillRect(-2, -3, 4, 4); ctx.fillRect(-9, 9, 3, 3); ctx.fillRect(6, 9, 3, 3);
   // face shadow + eyes
   ctx.fillStyle = '#170b2a'; ctx.beginPath(); ctx.ellipse(p.facing * 2, -10, 7, 7.5, 0, 0, 7); ctx.fill();
   ctx.fillStyle = '#ffd166';
@@ -940,17 +978,17 @@ function drawFx() {
 }
 function render() {
   if (!floor || !player) return;
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.setTransform(RS, 0, 0, RS, 0, 0);
   drawBackground();
   const sx = shake ? rr(Math.random, -shake, shake) : 0, sy = shake ? rr(Math.random, -shake, shake) : 0;
-  ctx.setTransform(DPR * zoom, 0, 0, DPR * zoom, (-cam.x + sx) * DPR * zoom, (-cam.y + sy) * DPR * zoom);
+  ctx.setTransform(RS * zoom, 0, 0, RS * zoom, (-cam.x + sx) * RS * zoom, (-cam.y + sy) * RS * zoom);
   drawPlatforms();
   drawPickups();
   for (const e of enemies) if (e.hp > 0) drawEnemy(e);
   drawPlayer();
   drawProjectiles();
   drawFx();
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.setTransform(RS, 0, 0, RS, 0, 0);
   // vignette
   const g = ctx.createRadialGradient(VW/2, VH/2, Math.min(VW, VH) * 0.45, VW/2, VH/2, Math.max(VW, VH) * 0.75);
   g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.42)');

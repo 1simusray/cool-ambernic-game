@@ -46,8 +46,8 @@ export function depthScale(depth) {
     hpMul:   1 + (d - 1) * 0.38,
     dmgMul:  1 + (d - 1) * 0.16,
     speedMul: Math.min(1.7, 1 + (d - 1) * 0.06),
-    count:   Math.min(26, 6 + d * 2),
-    height:  Math.min(4200, 2100 + (d - 1) * 260),
+    count:   Math.min(34, 9 + d * 3),
+    height:  Math.min(7600, 3300 + (d - 1) * 520),
   };
 }
 

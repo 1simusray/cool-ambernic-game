@@ -47,7 +47,7 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
 
   // Side alcoves / detours (greed: chest platforms off the main path).
   const chests = [];
-  const alcoveCount = 3 + Math.floor(rng() * 3);
+  const alcoveCount = 3 + Math.floor(height / 800) + Math.floor(rng() * 3); // longer floors hide more treasure
   for (let i = 0; i < alcoveCount; i++) {
     const w = rand(rng, 150, 240), x = rand(rng, 30, width - w - 30), y = rand(rng, 300, height - 260);
     const p = add(x, y, w);
