@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, ENEMIES, BOSS_MANA_BONUS, petPrice, MAGES, mageById, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, ENEMIES, BOSS_MANA_BONUS, petPrice, petTier, petUpgradePrice, PET_TIERS, DEEP_OFFENSE, DEEP_MODIFIERS, deepUnlocked, enemyKindForDepth, MAGES, mageById, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
 import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
@@ -84,7 +84,7 @@ test('shop floor is a real room: keeper, pedestals, shaft', () => {
   const f = createShopFloor(3, 1);
   assert.equal(f.isShop, true);
   assert.ok(f.keeper && f.shaft && f.entry);
-  assert.equal(f.platforms.filter(p => p.type === 'pedestal').length, 7);
+  assert.equal(f.platforms.filter(p => p.type === 'pedestal').length, 8); // 8th pedestal: Deep spell at Depth 5+
   assert.ok(f.platforms.some(p => p.type === 'counter'));
   assert.equal(f.spawns.length, 0);
 });
@@ -215,4 +215,69 @@ test('Sparkwisp pet is only sold from Depth 5, price rising with depth', () => {
   assert.equal(petPrice(4), Infinity);
   assert.equal(petPrice(5), 300);
   assert.equal(petPrice(10), 500);
+});
+
+test('Depth-5 catalog: new spells are stronger than their shallow counterparts', () => {
+  assert.equal(deepUnlocked(4), false);
+  assert.equal(deepUnlocked(5), true);
+  assert.ok(SPELLS.voidlance.damage > SPELLS.lightning.damage && SPELLS.voidlance.pierce, 'Void Lance out-damages Lightning and pierces');
+  assert.ok(SPELLS.meteor.damage > SPELLS.fireball.damage && SPELLS.meteor.explosive > SPELLS.fireball.explosive, 'Meteor hits harder and booms bigger than Fireball');
+  assert.ok(SPELLS.rime.chain >= 2 && SPELLS.rime.slow > SPELLS.frost.slow, "Winter's Grasp chains twice and chills harder than Frost");
+  assert.ok(SPELLS.eldritch.damageMul > 1.4 && !SPELLS.eldritch.speedMul, 'Eldritch boosts damage with no speed penalty');
+  // and they flow through wandLoadout like any other spell
+  const w = { name: 't', rarity: 'Epic', color: '#fff', slots: 3, spells: ['voidlance', 'meteor#2', 'eldritch'], damageMul: 1, castRate: 3, manaCost: 6, spread: 5, castIndex: 0 };
+  const load = wandLoadout(w);
+  assert.ok(load.offense.some(o => o.id === 'voidlance' && o.pierce), 'pierce flag survives loadout');
+  const meteor = load.offense.find(o => o.id === 'meteor');
+  assert.ok(Math.abs(meteor.damage - 24 * 1.7) < 1e-9, 'Meteor II entry damage scales by level');
+  assert.ok(Math.abs(load.damageMul - 1.45) < 1e-9, 'Eldritch folds into the wand damage multiplier (applied at cast)');
+});
+
+test('Depth-5 catalog gating: wands and shop stock', () => {
+  const deepIds = new Set([...DEEP_OFFENSE, ...DEEP_MODIFIERS]);
+  const deepIn = (depth, n, seed) => { const rng = mulberry32(seed); let found = 0;
+    for (let i = 0; i < n; i++) for (const s of makeWand(rng, depth).spells) if (deepIds.has(spellBaseId(s))) found++; return found; };
+  assert.equal(deepIn(1, 300, 42), 0, 'no deep spells on shallow wands');
+  assert.equal(deepIn(4, 300, 42), 0, 'none at Depth 4 either');
+  assert.ok(deepIn(6, 300, 42) > 20, 'deep spells show up on deep wands');
+  // shop: deep gear tiers only from Depth 5, and a guaranteed Deep spell item
+  const s5 = makeShopStock(mulberry32(7), 5, { armorTier: 4, weaponTier: 4 });
+  assert.ok(s5.some(s => s.kind === 'armor' && s.tier === 5), 'Voidforged Plate offered at Depth 5');
+  assert.ok(s5.some(s => s.kind === 'weapon' && s.tier === 5), 'Soulrender offered at Depth 5');
+  assert.ok(s5.some(s => s.kind === 'spell' && deepIds.has(spellBaseId(s.spell))), 'a Deep spell is on sale at Depth 5');
+  const s4 = makeShopStock(mulberry32(7), 4, { armorTier: 4, weaponTier: 4 });
+  assert.ok(!s4.some(s => s.kind === 'armor' || s.kind === 'weapon'), 'no armor/weapon past the old max at Depth 4');
+  assert.ok(!s4.some(s => s.kind === 'spell' && deepIds.has(spellBaseId(s.spell))), 'no deep spells sold at Depth 4');
+});
+
+test('Depth-5 monsters: new kinds spawn only deep, and hit harder than the shallow roster', () => {
+  assert.ok(ENEMIES.brute.hp > ENEMIES.spitter.hp && ENEMIES.brute.damage > ENEMIES.spitter.damage, 'brute out-tanks and out-hits the spitter');
+  assert.ok(ENEMIES.stalker.hp > ENEMIES.bat.hp && ENEMIES.stalker.damage > ENEMIES.bat.damage && ENEMIES.stalker.speed > ENEMIES.bat.speed, 'stalker beats the bat on every axis');
+  assert.ok(ENEMIES.brute.amber[0] > ENEMIES.crawler.amber[1], 'brute pays out more amber');
+  const kindsAt = depth => { const rng = mulberry32(1234); const seen = new Set(); for (let i = 0; i < 2000; i++) seen.add(enemyKindForDepth(rng, depth)); return seen; };
+  const shallow = kindsAt(3);
+  assert.ok(!shallow.has('brute') && !shallow.has('stalker'), 'no new monsters before Depth 5');
+  const deep = kindsAt(6);
+  for (const k of ['brute', 'stalker', 'crawler', 'bat', 'spitter', 'hopper']) assert.ok(deep.has(k), `Depth 5+ spawns include ${k}`);
+  // and real floors at Depth 5 actually contain them
+  let deepMonsters = 0;
+  for (let seed = 1; seed <= 6; seed++) deepMonsters += createFloor(6, seed * 31).spawns.filter(s => s.kind === 'brute' || s.kind === 'stalker').length;
+  assert.ok(deepMonsters > 10, `expected plenty of new monsters, got ${deepMonsters}`);
+});
+
+test('pet upgrades: tiers strictly improve, prices rise, max tier caps out', () => {
+  assert.equal(PET_TIERS.length, 4);
+  assert.equal(petTier(1).name, 'Sparkwisp');
+  assert.equal(petTier(4).name, 'Phoenixheart');
+  assert.equal(petTier(99).name, 'Phoenixheart');
+  for (let i = 1; i < PET_TIERS.length; i++) {
+    assert.ok(PET_TIERS[i].dmgMul > PET_TIERS[i - 1].dmgMul, 'damage rises per tier');
+    assert.ok(PET_TIERS[i].rate < PET_TIERS[i - 1].rate, 'fire rate rises per tier');
+    assert.ok(PET_TIERS[i].range > PET_TIERS[i - 1].range, 'range rises per tier');
+    assert.ok(PET_TIERS[i].shots >= PET_TIERS[i - 1].shots, 'never loses bolts');
+  }
+  assert.equal(PET_TIERS[3].shots, 2);
+  assert.ok(petUpgradePrice(1, 5) < petUpgradePrice(2, 5) && petUpgradePrice(2, 5) < petUpgradePrice(3, 5), 'prices rise per tier');
+  assert.equal(petUpgradePrice(4, 9), Infinity, 'no upgrade past Phoenixheart');
+  assert.ok(petUpgradePrice(1, 10) > petUpgradePrice(1, 5), 'prices also rise with depth');
 });

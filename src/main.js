@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, MAGES, mageById, depthScale, makeWand, makeBossWand, bossDropKind, BOSS_MANA_BONUS, petPrice, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, MAGES, mageById, depthScale, makeWand, makeBossWand, bossDropKind, BOSS_MANA_BONUS, petPrice, petTier, petUpgradePrice, DEEP_OFFENSE, DEEP_MODIFIERS, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted, setMusicDepth } from './audio.js';
 
@@ -67,7 +67,7 @@ function freshPlayer(mageId = 'onesimus') {
     wands: [starter, second], wandIndex: 0,
     ownedSpells: [...new Set([...starter.spells, ...second.spells])],
     potionsHeal: 1, potionsShield: 0,
-    armorTier: 0, weaponTier: 0, amber: 0,
+    armorTier: 0, weaponTier: 0, amber: 0, petLevel: 0,
   };
 }
 function newRunStats() { return { kills:0, amberFound:0, chests:0, bosses:0, startedAt:performance.now() }; }
@@ -358,12 +358,12 @@ function castWand(inp) {
       vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
       r: spell.radius, dmg: spell.damage * load.damageMul * (player.dmgMul || 1), color: spell.color, id: spell.id,
       gravity: spell.gravity, explosive: spell.explosive || 0, slow: spell.slow || 0, slowTime: spell.slowTime || 0,
-      chain: spell.chain || 0, homing: load.homing, homingTurn: load.homingTurn || 0, pierce: load.pierce, hostile:false, hit:new Set(), life:2.2, digDepth: spell.dig ? spell.dig * load.damageMul * (player.dmgMul || 1) : 0,
+      chain: spell.chain || 0, homing: load.homing, homingTurn: load.homingTurn || 0, pierce: load.pierce || spell.pierce, hostile:false, hit:new Set(), life:2.2, digDepth: spell.dig ? spell.dig * load.damageMul * (player.dmgMul || 1) : 0,
     });
   }
-  ({ bolt:sfx.cast, fireball:sfx.fire, frost:sfx.cast, lightning:sfx.zap, dig:sfx.hit }[spell.id] || sfx.cast)();
+  ({ bolt:sfx.cast, fireball:sfx.fire, frost:sfx.cast, lightning:sfx.zap, dig:sfx.hit, meteor:sfx.fire, voidlance:sfx.zap, rime:sfx.cast }[spell.id] || sfx.cast)();
   burst(player.x + player.w/2 + Math.cos(base)*26, player.y + player.h/2 + Math.sin(base)*14, 4, spell.color, 120, 0.25, 2.5);
-  shake = Math.max(shake, spell.id === 'fireball' ? 3 : 1);
+  shake = Math.max(shake, (spell.id === 'fireball' || spell.id === 'meteor') ? 3 : 1);
   return Math.max(0.13, 1 / wand.castRate);
 }
 
@@ -582,22 +582,38 @@ function updateEnemy(e, dt) {
     }
     moveAndCollide(e, dt);
     if (e.onGround && !wasGround) burst(e.x + e.w / 2, e.y + e.h, 3, '#b9a888', 90, .25, 2); // landing dust
-  } else if (e.kind === 'hopper') {
-    const cx = e.x + e.w / 2, by = e.y + e.h;
-    const stretch = e.onGround ? 0.82 : 1.22; // squash on landing, stretch mid-hop
-    ctx.save(); ctx.translate(cx, by); ctx.scale(1, stretch);
-    ctx.fillStyle = f ? '#ffffff' : e.color;
-    ctx.beginPath(); ctx.ellipse(0, -e.h / 2, e.w / 2, e.h / 2, 0, 0, 7); ctx.fill();
-    ctx.strokeStyle = f ? '#fff' : '#8a7a1e'; ctx.lineWidth = 2;
-    for (const sgn of [-1, 1]) { const wob = Math.sin(e.t * 9 + sgn) * 2; ctx.beginPath(); ctx.moveTo(sgn * 5, -e.h + 3); ctx.lineTo(sgn * 10 + wob, -e.h - 6); ctx.stroke(); }
-    ctx.fillStyle = '#ffd166';
-    ctx.beginPath(); ctx.arc(-10 + Math.sin(e.t * 9) * 2, -e.h - 7, 2.2, 0, 7); ctx.arc(10 + Math.sin(e.t * 9 - 1) * 2, -e.h - 7, 2.2, 0, 7); ctx.fill();
-    ctx.restore();
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx + e.dir * 4, e.y + e.h * 0.45, 6, 0, 7); ctx.fill();
-    ctx.fillStyle = '#120c1e'; ctx.beginPath(); ctx.arc(cx + e.dir * 6, e.y + e.h * 0.45, 3, 0, 7); ctx.fill();
-    ctx.fillStyle = '#ff5a6e'; ctx.beginPath(); ctx.arc(cx + e.dir * 6, e.y + e.h * 0.45, 1.4, 0, 7); ctx.fill();
-    ctx.strokeStyle = f ? '#fff' : '#8a7a1e'; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.moveTo(e.x + 5, by); ctx.lineTo(e.x + 2, by + 3); ctx.moveTo(e.x + e.w - 5, by); ctx.lineTo(e.x + e.w - 2, by + 3); ctx.stroke();
+  } else if (e.kind === 'brute') { // Ember Brute (Depth 5+): slow patrol, devastating charge
+    e.vy += 1500 * dt;
+    const aligned = d < 420 && Math.abs(pcy - ecy) < 80;
+    if (aligned) e.dir = Math.sign(pcx - ecx) || e.dir;
+    let want = (aligned ? e.dir * e.speed * 2.1 : d < 340 ? Math.sign(pcx - ecx) * e.speed * 0.7 : e.dir * e.speed * 0.35) * slowMul;
+    const wasGround = e.onGround;
+    e.vx = lerp(e.vx, want, 1 - Math.pow(aligned ? 0.01 : 0.001, dt));
+    const aheadX = e.dir > 0 ? e.x + e.w + 8 : e.x - 8;
+    if (wasGround && !groundBelow(aheadX, e.y + e.h + 8)) { // brake at the edge instead of charging into the void
+      if (aligned) e.vx = lerp(e.vx, 0, 1 - Math.pow(0.0001, dt));
+      else e.dir *= -1;
+    }
+    if (wasGround && Math.random() < dt * 0.4 && d < 200 && pcy < ecy - 40) e.vy = -480; // heavy hop at you
+    moveAndCollide(e, dt);
+  } else if (e.kind === 'stalker') { // Gloom Stalker (Depth 5+): hovers, then stoops in a dive
+    e.diveT = Math.max(0, (e.diveT || 0) - dt);
+    e.shootT -= dt;
+    if (d < 460 && e.shootT <= 0 && e.diveT <= 0) { // lock on and dive at you
+      e.diveT = 0.55; e.shootT = rr(Math.random, 2.2, 3.2) / scale.speedMul;
+      const a = Math.atan2(pcy - ecy, pcx - ecx), sp = e.speed * 3.1;
+      e.vx = Math.cos(a) * sp; e.vy = Math.sin(a) * sp;
+      e.dir = Math.sign(pcx - ecx) || e.dir;
+      burst(ecx, ecy, 8, '#6fb7ff', 160, .35, 2.5);
+    } else if (e.diveT <= 0) {
+      const tx = d < 420 ? pcx : e.homeX + Math.sin(e.t * 0.9) * 120;
+      const ty = d < 420 ? pcy - 14 : e.homeY + Math.sin(e.t * 2.6) * 22;
+      e.vx = lerp(e.vx, clamp((tx - ecx) * 1.8, -e.speed * 1.15, e.speed * 1.15) * slowMul, dt * 3);
+      e.vy = lerp(e.vy, clamp((ty - ecy) * 1.8, -e.speed, e.speed) * slowMul, dt * 3);
+    }
+    e.x += e.vx * dt; e.y += e.vy * dt;
+    e.x = clamp(e.x, 4, floor.width - e.w - 4); e.y = clamp(e.y, 4, floor.height - e.h - 4);
+    for (const p of floor.platforms) if (overlap(e, p)) { e.y = p.y - e.h; e.vy = -120; if (e.diveT > 0) e.vx *= 0.4; }
   } else if (e.kind === 'crawler') {
     e.vy += 1400 * dt;
     let want = 0;
@@ -668,11 +684,13 @@ function updateProjectiles(dt) {
           if (p.slow) e.slowT = Math.max(e.slowT, p.slowTime * (player.slowTimeMul || 1));
           damageEnemy(e, p.dmg, p.vx * 0.18);
           if (p.digDepth && !p.hostile) damageTerrain(p.x, p.y, p.digDepth * 0.7, 56); // digs under the victim too
-          if (p.chain && e.hp > 0) {
-            const t2 = enemies.filter(o => o !== e && o.hp > 0).sort((a,b) => dist2(o,{x:p.x,y:p.y}) - dist2(b,{x:p.x,y:p.y}))[0];
-            if (t2 && Math.hypot((t2.x+t2.w/2)-p.x, (t2.y+t2.h/2)-p.y) < 240) {
-              burst((t2.x+t2.w/2), (t2.y+t2.h/2), 12, '#c9a7ff', 240, .4, 3.5);
-              damageEnemy(t2, p.dmg * 0.5, 0); sfx.zap();
+          if (p.chain && e.hp > 0) { // arc to the next-nearest foes (chain count from the spell)
+            for (let c = 0; c < p.chain; c++) {
+              const t2 = enemies.filter(o => o.hp > 0 && !p.hit.has(o)).sort((a,b) => dist2(o,{x:p.x,y:p.y}) - dist2(b,{x:p.x,y:p.y}))[0];
+              if (!t2 || Math.hypot((t2.x+t2.w/2)-p.x, (t2.y+t2.h/2)-p.y) >= 240) break;
+              p.hit.add(t2);
+              burst((t2.x+t2.w/2), (t2.y+t2.h/2), 12, p.color, 240, .4, 3.5);
+              damageEnemy(t2, p.dmg * 0.5 * Math.pow(0.8, c), 0); sfx.zap();
             }
           }
           if (p.explosive) { explode(p.x, p.y, p.explosive, p.dmg, p.hostile); p.life = 0; }
@@ -752,7 +770,9 @@ function openChest(c) {
   const roll = Math.random();
   if (roll < 0.18) groundLoot.push({ kind:'wand', x:c.x + 60, y:c.y - 8, wand:makeWand(rng, depth + 1), t:0 });
   else if (roll < 0.42) {
-    const spell = spellEntry(Math.random, depth, ['bolt','fireball','frost','lightning','dig','scatter','homing','pierce','heavy'][Math.floor(Math.random() * 9)]);
+    const pool = ['bolt','fireball','frost','lightning','dig','scatter','homing','pierce','heavy'];
+    if (depth >= 5) pool.push(...DEEP_OFFENSE, ...DEEP_MODIFIERS); // Deep catalog haunts deep chests
+    const spell = spellEntry(Math.random, depth, pool[Math.floor(Math.random() * pool.length)]);
     groundLoot.push({ kind:'spell', x:c.x + 60, y:c.y - 8, spell, t:0 });
   } else if (roll < 0.62) pickups.push({ kind:'potion-heal', x:c.x+22, y:c.y-6, vx:60, vy:-200, val:1, t:0 });
   else pickups.push({ kind:'heart', x:c.x+22, y:c.y-6, vx:-40, vy:-200, val:22, t:0 });
@@ -1002,17 +1022,21 @@ function updatePet(dt) {
   pet.x = clamp(pet.x + pet.vx * dt, 8, floor.width - 40);
   pet.y = clamp(pet.y + pet.vy * dt, 8, floor.height - 40);
   if (Math.random() < dt * 7) particles.push({ x: pet.x - player.facing * 14, y: pet.y + 6, vx: -player.facing * rr(Math.random, 10, 50), vy: rr(Math.random, -20, 30), life: .45, max: .45, color: '#ffd166', size: 2.5, grav: 0 });
+  const tier = petTier(player.petLevel);
   pet.shootT -= dt;
   if (pet.shootT <= 0) {
-    const t = nearestEnemy(pet.x, pet.y, 400);
+    const t = nearestEnemy(pet.x, pet.y, tier.range);
     if (t) {
-      pet.shootT = 0.9; pet.flash = 0.15;
-      const a = Math.atan2((t.y + t.h / 2) - pet.y, (t.x + t.w / 2) - pet.x);
-      projectiles.push({
-        x: pet.x + Math.cos(a) * 16, y: pet.y + Math.sin(a) * 10, vx: Math.cos(a) * 560, vy: Math.sin(a) * 560,
-        r: 5, dmg: 9 + floor.depth * 1.2, color: '#ffd166', id: 'bolt', gravity: 0, explosive: 0, slow: 0, slowTime: 0,
-        chain: 0, homing: false, homingTurn: 0, pierce: false, hostile: false, hit: new Set(), life: 1.6, digDepth: 0,
-      });
+      pet.shootT = tier.rate; pet.flash = 0.15;
+      const baseA = Math.atan2((t.y + t.h / 2) - pet.y, (t.x + t.w / 2) - pet.x);
+      for (let i = 0; i < tier.shots; i++) {
+        const a = baseA + (tier.shots === 1 ? 0 : (i - (tier.shots - 1) / 2) * 0.16);
+        projectiles.push({
+          x: pet.x + Math.cos(a) * 16, y: pet.y + Math.sin(a) * 10, vx: Math.cos(a) * tier.projSpeed, vy: Math.sin(a) * tier.projSpeed,
+          r: 5, dmg: (9 + floor.depth * 1.2) * tier.dmgMul, color: tier.color, id: 'bolt', gravity: 0, explosive: 0, slow: 0, slowTime: 0,
+          chain: 0, homing: false, homingTurn: 0, pierce: false, hostile: false, hit: new Set(), life: 1.6, digDepth: 0,
+        });
+      }
       sfx.cast();
     } else pet.shootT = 0.25;
   }
@@ -1021,16 +1045,21 @@ function drawPet() {
   if (!pet) return;
   const x = pet.x, y = pet.y + Math.sin(time * 3.2) * 3;
   const look = player.facing || 1;
-  ctx.save(); ctx.translate(x, y);
-  ctx.fillStyle = '#ffb84d'; // tail flame
+  const tier = petTier(player.petLevel), lvl = player.petLevel || 1;
+  const pscale = [1, 1.08, 1.16, 1.3][lvl - 1] || 1; // grows with tier
+  ctx.save(); ctx.translate(x, y); ctx.scale(pscale, pscale);
+  if (lvl >= 4) { // Phoenixheart: orbiting embers
+    for (let i = 0; i < 2; i++) { const a = time * 4 + i * Math.PI; ctx.fillStyle = tier.color; ctx.beginPath(); ctx.arc(Math.cos(a) * 22, -4 + Math.sin(a) * 10, 2.2, 0, 7); ctx.fill(); }
+  }
+  ctx.fillStyle = tier.color; // tail flame
   ctx.beginPath(); ctx.moveTo(-look * 10, 8);
   ctx.quadraticCurveTo(-look * 22, 2 + Math.sin(time * 9) * 3, -look * 26, -6 + Math.sin(time * 11) * 3);
   ctx.quadraticCurveTo(-look * 14, -4, -look * 10, 2); ctx.closePath(); ctx.fill();
   const g = ctx.createRadialGradient(0, -4, 2, 0, 0, 20);
-  g.addColorStop(0, '#fff3cf'); g.addColorStop(.55, '#ffd166'); g.addColorStop(1, '#ff9a3d');
+  g.addColorStop(0, '#fff6dd'); g.addColorStop(.55, tier.color); g.addColorStop(1, '#ff8c2e');
   ctx.fillStyle = g;
   ctx.beginPath(); ctx.ellipse(0, 0, 15, 13, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = '#ffb84d'; // ears
+  ctx.fillStyle = tier.color; // ears
   for (const sgn of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sgn * 9, -9); ctx.lineTo(sgn * 13, -20); ctx.lineTo(sgn * 3, -13); ctx.closePath(); ctx.fill(); }
   ctx.fillStyle = '#231300'; // eyes
   ctx.beginPath(); ctx.arc(look * 5 - 4, -2, 2, 0, 7); ctx.arc(look * 5 + 4, -2, 2, 0, 7); ctx.fill();
@@ -1043,10 +1072,22 @@ function drawPet() {
 function buyPet(price) {
   if (player.amber < price) { toast(`Not enough amber (◈ ${player.amber}/${price})`); sfx.hit(); return; }
   player.amber -= price;
-  player.pet = true;
+  player.pet = true; player.petLevel = 1;
   pet = { x: floor.keeper.x + 95, y: floor.keeper.y - 105, vx: 0, vy: 0, shootT: 0.4, t: 0, flash: 0 };
   burst(pet.x, pet.y, 24, '#ffd166', 220, .7, 4); sfx.portal();
-  toast('✦ Sparkwisp adopted! It shoots your foes and cannot be harmed.');
+  toast('✦ Sparkwisp adopted! It shoots your foes and cannot be harmed. Frank can upgrade it later.');
+  renderFrank();
+}
+function buyPetUpgrade() {
+  const lvl = player.petLevel || 1, price = petUpgradePrice(lvl, floor.depth);
+  if (!isFinite(price)) return;
+  if (player.amber < price) { toast(`Not enough amber (◈ ${player.amber}/${price})`); sfx.hit(); return; }
+  player.amber -= price;
+  player.petLevel = lvl + 1;
+  const tier = petTier(player.petLevel);
+  if (pet) burst(pet.x, pet.y, 30, tier.color, 260, .8, 4);
+  sfx.portal();
+  toast(`✦ Your pet evolved into ${tier.name}! ${tier.blurb}.`);
   renderFrank();
 }
 
@@ -1228,14 +1269,28 @@ function renderFrank() {
     pb.onclick = () => buyPet(pPrice);
     wrap.appendChild(pb);
   } else if (player.pet) {
-    const note = document.createElement('p');
-    note.className = 'hint'; note.style.textAlign = 'center';
-    note.textContent = 'Your Sparkwisp bobs along behind you — it cannot be harmed.';
-    wrap.appendChild(note);
+    const lvl = player.petLevel || 1, tier = petTier(lvl), upPrice = petUpgradePrice(lvl, floor.depth);
+    if (isFinite(upPrice)) {
+      const next = petTier(lvl + 1);
+      const ub = document.createElement('button');
+      ub.className = 'shop-item';
+      const cantU = player.amber < upPrice;
+      ub.innerHTML = `<span><span class="si-title">✦ Upgrade ${tier.name} → ${next.name}</span><div class="si-desc">${next.blurb} (now: ${tier.blurb})</div></span><span class="si-price${cantU ? ' cant' : ''}">◈ ${upPrice}</span>`;
+      ub.onclick = () => buyPetUpgrade();
+      wrap.appendChild(ub);
+    } else {
+      const note = document.createElement('p');
+      note.className = 'hint'; note.style.textAlign = 'center';
+      note.textContent = `Your ${tier.name} blazes at full power — it cannot be harmed.`;
+      wrap.appendChild(note);
+    }
   }
   const offers = spellUpgrades(player.ownedSpells, floor.depth);
-  if (!offers.length) {
-    wrap.innerHTML = '<p class="hint" style="text-align:center">Nothing left to upgrade — bring me new spells from deeper down, and I will make them sing.</p>';
+  if (!offers.length) { // append (not innerHTML) so the pet button above survives
+    const p = document.createElement('p');
+    p.className = 'hint'; p.style.textAlign = 'center';
+    p.textContent = 'Nothing left to upgrade — bring me new spells from deeper down, and I will make them sing.';
+    wrap.appendChild(p);
   }
   for (const o of offers) {
     const base = SPELLS[spellBaseId(o.to)];
@@ -1320,7 +1375,7 @@ function renderInventory() {
   $('inv-stats').innerHTML =
     `❤ ${Math.ceil(p.hp)}/${p.maxHp} · ◆ ${Math.floor(p.mana)}/${p.maxMana} mana · ▲ ${Math.round(p.fly)}% fly<br>` +
     `◈ ${p.amber} amber · Depth ${floor.depth} · ☠ ${runStats.kills} kills · 👑 ${runStats.bosses} bosses · 🧰 ${runStats.chests} chests<br>` +
-    `${ARMOR_TIERS[p.armorTier].name} (${Math.round(ARMOR_TIERS[p.armorTier].dr * 100)}% reduction) · ${WEAPON_TIERS[p.weaponTier].name} (${WEAPON_TIERS[p.weaponTier].damage} dmg melee)${p.pet ? '<br>✦ Sparkwisp companion — follows you, shoots foes · invincible' : ''}`;
+    `${ARMOR_TIERS[p.armorTier].name} (${Math.round(ARMOR_TIERS[p.armorTier].dr * 100)}% reduction) · ${WEAPON_TIERS[p.weaponTier].name} (${WEAPON_TIERS[p.weaponTier].damage} dmg melee)${p.pet ? `<br>✦ ${petTier(p.petLevel).name} companion (Lv ${p.petLevel || 1}) — ${petTier(p.petLevel).blurb} · cannot be harmed` : ''}`;
   const wandsEl = $('inv-wands'); wandsEl.innerHTML = '';
   p.wands.forEach((w, i) => {
     const b = document.createElement('button');
@@ -1892,6 +1947,35 @@ function drawEnemy(e) {
     // mottled spots
     ctx.fillStyle = 'rgba(0,0,0,.30)';
     ctx.beginPath(); ctx.arc(e.x + e.w * 0.25, e.y + e.h * 0.68, 3, 0, 7); ctx.arc(e.x + e.w * 0.68, e.y + e.h * 0.74, 2.4, 0, 7); ctx.arc(e.x + e.w * 0.45, e.y + e.h * 0.82, 2.4, 0, 7); ctx.fill();
+  } else if (e.kind === 'brute') { // Ember Brute: rocky dome, bone horns, glowing cracks
+    const cx = e.x + e.w / 2, cy = e.y + e.h * 0.62, dir = e.dir || 1;
+    ctx.fillStyle = 'rgba(0,0,0,.32)'; ctx.beginPath(); ctx.ellipse(cx, e.y + e.h + 2, e.w * 0.44, 4, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = f ? '#fff' : 'rgba(74,28,10,.9)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    for (let i = 0; i < 2; i++) { const lx = cx + (i ? e.w * 0.24 : -e.w * 0.24), lift = Math.max(0, Math.sin(e.t * 7 + i * Math.PI)) * 4; ctx.beginPath(); ctx.moveTo(lx, e.y + e.h * 0.8); ctx.lineTo(lx + dir * 2, e.y + e.h + 2 - lift); ctx.stroke(); }
+    ctx.lineCap = 'butt';
+    ctx.fillStyle = f ? '#fff' : e.color;
+    ctx.beginPath(); ctx.ellipse(cx, cy, e.w / 2, e.h * 0.42, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.20)'; ctx.beginPath(); ctx.ellipse(cx - e.w * 0.14, cy - e.h * 0.16, e.w * 0.28, e.h * 0.16, -0.3, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,.30)'; ctx.beginPath(); ctx.ellipse(cx, cy + e.h * 0.22, e.w * 0.42, e.h * 0.2, 0, 0, 7); ctx.fill();
+    // rocky back plates
+    ctx.fillStyle = f ? '#fff' : 'rgba(74,28,10,.85)';
+    for (const px of [-0.3, -0.1, 0.1, 0.3]) { const sx = cx + e.w * px, topY = cy - e.h * 0.34 + Math.abs(px) * e.h * 0.12; ctx.beginPath(); ctx.moveTo(sx - 7, topY + 7); ctx.lineTo(sx, topY - 6); ctx.lineTo(sx + 7, topY + 7); ctx.closePath(); ctx.fill(); }
+    // glowing lava cracks
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2; ctx.globalAlpha = 0.55 + Math.sin(e.t * 5) * 0.3;
+    ctx.beginPath(); ctx.moveTo(cx - e.w * 0.22, cy - e.h * 0.08); ctx.lineTo(cx - e.w * 0.06, cy + e.h * 0.06); ctx.lineTo(cx + e.w * 0.08, cy - e.h * 0.02); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + e.w * 0.18, cy + e.h * 0.1); ctx.lineTo(cx + e.w * 0.3, cy + e.h * 0.2); ctx.stroke();
+    ctx.globalAlpha = 1;
+    // shoulder horns
+    ctx.fillStyle = f ? '#fff' : '#e8d9b0';
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(cx + s * e.w * 0.38, cy - e.h * 0.28); ctx.quadraticCurveTo(cx + s * e.w * 0.55, cy - e.h * 0.5, cx + s * e.w * 0.48, cy - e.h * 0.62); ctx.quadraticCurveTo(cx + s * e.w * 0.34, cy - e.h * 0.52, cx + s * e.w * 0.3, cy - e.h * 0.34); ctx.closePath(); ctx.fill(); }
+    // brow slab + angry eyes
+    ctx.fillStyle = f ? '#fff' : 'rgba(40,14,4,.9)'; ctx.fillRect(cx + dir * e.w * 0.16 - 11, cy - e.h * 0.24, 24, 5);
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx + dir * 7 - 6, cy - e.h * 0.1, 3.6, 0, 7); ctx.arc(cx + dir * 7 + 6, cy - e.h * 0.1, 3.6, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ff3b30'; ctx.beginPath(); ctx.arc(cx + dir * 8.5 - 6, cy - e.h * 0.1, 1.9, 0, 7); ctx.arc(cx + dir * 8.5 + 6, cy - e.h * 0.1, 1.9, 0, 7); ctx.fill();
+    // jaw with fangs
+    ctx.fillStyle = '#2a0e04'; ctx.beginPath(); ctx.ellipse(cx + dir * e.w * 0.2, cy + e.h * 0.18, 8, 4, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff8ec';
+    for (const dx of [-5, 0, 5]) { ctx.beginPath(); ctx.moveTo(cx + dir * e.w * 0.2 + dx - 2, cy + e.h * 0.18 - 3); ctx.lineTo(cx + dir * e.w * 0.2 + dx, cy + e.h * 0.18 + 2); ctx.lineTo(cx + dir * e.w * 0.2 + dx + 2, cy + e.h * 0.18 - 3); ctx.closePath(); ctx.fill(); }
   } else if (e.kind === 'bat') {
     const flap = Math.sin(e.t * 18) * 0.55;
     ctx.save(); ctx.translate(e.x + e.w/2, e.y + e.h/2);
@@ -1925,6 +2009,42 @@ function drawEnemy(e) {
     ctx.beginPath(); ctx.ellipse(0, 3.5, 4.5, 2.6, 0, 0, 7); ctx.fill();
     ctx.fillStyle = '#fff';
     for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * 3.4 - 1.4, 2); ctx.lineTo(s * 3.4, 5.6); ctx.lineTo(s * 3.4 + 1.4, 2); ctx.closePath(); ctx.fill(); }
+    ctx.restore();
+  } else if (e.kind === 'stalker') { // Gloom Stalker: long tattered wings, one huge eye, swept-back fins
+    const flap = Math.sin(e.t * 20) * (e.diveT > 0 ? 0.18 : 0.5);
+    const look = Math.sign(e.vx) || e.dir || 1;
+    ctx.save(); ctx.translate(e.x + e.w / 2, e.y + e.h / 2); ctx.rotate(clamp(e.vy * 0.0012, -0.5, 0.5));
+    for (const s of [-1, 1]) {
+      ctx.save(); ctx.scale(s, 1); ctx.rotate(-flap * 0.5);
+      ctx.beginPath(); ctx.moveTo(0, -2);
+      ctx.quadraticCurveTo(e.w * 0.45, -e.h * 0.5, e.w * 0.95, -e.h * 0.28);
+      ctx.quadraticCurveTo(e.w * 0.72, e.h * 0.28, e.w * 0.52, e.h * 0.02);
+      ctx.quadraticCurveTo(e.w * 0.4, e.h * 0.38, e.w * 0.28, e.h * 0.06);
+      ctx.quadraticCurveTo(e.w * 0.16, e.h * 0.3, 0, e.h * 0.12);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.16)'; ctx.beginPath(); ctx.moveTo(0, -2); ctx.quadraticCurveTo(e.w * 0.4, -e.h * 0.36, e.w * 0.72, -e.h * 0.16); ctx.quadraticCurveTo(e.w * 0.4, e.h * 0.04, 0, e.h * 0.06); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(16,30,52,.55)'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(e.w * 0.9, -e.h * 0.24); ctx.moveTo(0, -2); ctx.lineTo(e.w * 0.5, e.h * 0.04); ctx.stroke();
+      ctx.fillStyle = f ? '#fff' : e.color;
+      ctx.restore();
+    }
+    // swept-back ear fins
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * 7, -e.h * 0.28); ctx.lineTo(s * 17, e.h * 0.06); ctx.lineTo(s * 5, -e.h * 0.04); ctx.closePath(); ctx.fill(); }
+    // body + belly
+    ctx.beginPath(); ctx.ellipse(0, 0, e.w * 0.3, e.h * 0.44, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.beginPath(); ctx.ellipse(0, e.h * 0.14, e.w * 0.16, e.h * 0.26, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = f ? '#fff' : e.color;
+    // tail barb
+    ctx.strokeStyle = f ? '#fff' : e.color; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, e.h * 0.4); ctx.quadraticCurveTo(-look * 3, e.h * 0.58, -look * 5, e.h * 0.68); ctx.stroke();
+    // one huge eye, tracking you
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, -e.h * 0.08, 6.5, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ff3b30'; ctx.beginPath(); ctx.arc(look * 2, -e.h * 0.08 + clamp(e.vy * 0.004, -2, 2), 3.2, 0, 7); ctx.fill();
+    ctx.fillStyle = '#160a24'; ctx.beginPath(); ctx.arc(look * 2, -e.h * 0.08 + clamp(e.vy * 0.004, -2, 2), 1.4, 0, 7); ctx.fill();
+    // fanged mouth
+    ctx.beginPath(); ctx.ellipse(look * 2, e.h * 0.24, 5, 2.8, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff';
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(look * 2 + s * 3 - 1.4, e.h * 0.24 - 1.6); ctx.lineTo(look * 2 + s * 3, e.h * 0.24 + 2.2); ctx.lineTo(look * 2 + s * 3 + 1.4, e.h * 0.24 - 1.6); ctx.closePath(); ctx.fill(); }
     ctx.restore();
   } else if (e.kind === 'hopper') { // Crackle Imp: round, horned, sparks off its hide
     const cx = e.x + e.w / 2, dir = e.dir || 1;

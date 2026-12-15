@@ -1,5 +1,5 @@
 // ── Dungeon Fall world: seeded RNG, procedural floors, shop stock ─────────
-import { OFFENSE, MODIFIERS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth, spellEntry, spellDisplayName } from './data.js';
+import { OFFENSE, MODIFIERS, DEEP_OFFENSE, DEEP_MODIFIERS, DEEP_DEPTH, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth, spellEntry, spellDisplayName, enemyKindForDepth } from './data.js';
 
 /** Deterministic RNG (mulberry32) so a seed always builds the same floor. */
 export function mulberry32(seed) {
@@ -120,8 +120,7 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
     const p = pick(rng, hostPlats);
     const t = p.type === 'bottom' ? rand(rng, 0.15, 0.8) : p.x < 340 ? rand(rng, 0.42, 0.88) : rand(rng, 0.14, 0.58);
     const sx = p.x + t * p.w;
-    const roll = rng();
-    const kind = depth >= 2 && roll < 0.18 ? 'spitter' : roll < 0.38 ? 'bat' : roll < 0.58 ? 'hopper' : 'crawler';
+    const kind = enemyKindForDepth(rng, depth); // Depth 5+: brutes & stalkers join the roster
     spawns.push({ x: sx, y: surfaceYAt(p, sx), kind, elite: rng() < Math.min(0.35, 0.04 + depth * 0.03), plat:p });
   }
 
@@ -151,7 +150,7 @@ export function createShopFloor(depth, seed = (Math.random() * 1e9) | 0) {
   const floorRect = { x: 0, y: 630, w: width, h: 90, type: 'bottom' };
   for (let bx = 0; bx < width; bx += 18) add(bx, 630, 20, 90, 'bottom');
   add(640, 560, 330, 70, 'counter');               // keeper's counter
-  const pedestalXs = [150, 268, 386, 1000, 1118, 1236, 1354];
+  const pedestalXs = [150, 268, 386, 502, 1000, 1118, 1236, 1354]; // 8: room for the Deep spell at Depth 5+
   for (const x of pedestalXs) add(x, 590, 64, 40, 'pedestal');
   const keeper = { x: 805, y: 630 };               // feet on the floor, behind the counter
   const shaft = { x: 1450, y: 548, w: 60, h: 82 }; // descend hole at the right end
@@ -200,11 +199,12 @@ export function xGap(a, b) {
 export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0 } = {}) {
   const items = [];
   const price = (base, mul = 1) => Math.round((base + depth * 14) * mul);
-  if (armorTier < ARMOR_TIERS.length - 1) {
+  // Tiers 5+ (Voidforged/Abyssal gear) only appear from Depth 5 down.
+  if (armorTier < ARMOR_TIERS.length - 1 && (armorTier + 1 < DEEP_DEPTH || depth >= DEEP_DEPTH)) {
     const t = ARMOR_TIERS[armorTier + 1];
     items.push({ id:'armor', kind:'armor', title:`${t.name}`, desc:`+${t.hp} max HP, ${Math.round(t.dr*100)}% damage reduction`, price: price(45 + armorTier * 40), tier: armorTier + 1 });
   }
-  if (weaponTier < WEAPON_TIERS.length - 1) {
+  if (weaponTier < WEAPON_TIERS.length - 1 && (weaponTier + 1 < DEEP_DEPTH || depth >= DEEP_DEPTH)) {
     const t = WEAPON_TIERS[weaponTier + 1];
     items.push({ id:'weapon', kind:'weapon', title:`${t.name}`, desc:`Melee ${t.damage} dmg (X / gamepad X)`, price: price(38 + weaponTier * 34), tier: weaponTier + 1 });
   }
@@ -212,8 +212,13 @@ export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0 } = {}
   items.push({ id:'wand', kind:'wand', title:`${wand.name}`, desc:`${wand.rarity} wand · dmg×${wand.damageMul} · ${wand.castRate}/s`, price: price(70, 0.8 + wand.damageMul * 0.5), wand });
   items.push({ id:'potion-heal', kind:'potion-heal', title:'Heal Potion', desc:'Restore 45 HP (LT / R)', price: price(18) });
   items.push({ id:'potion-shield', kind:'potion-shield', title:'Aegis Draught', desc:'+40 shield (LT / R when healthy)', price: price(22) });
-  const entry = spellEntry(rng, depth, pick(rng, [...OFFENSE, ...MODIFIERS]));
+  const spellPool = depth >= DEEP_DEPTH ? [...OFFENSE, ...MODIFIERS, ...DEEP_OFFENSE, ...DEEP_MODIFIERS] : [...OFFENSE, ...MODIFIERS];
+  const entry = spellEntry(rng, depth, pick(rng, spellPool));
   items.push({ id:'spell', kind:'spell', title:`Spell: ${spellDisplayName(entry)}`, desc:'Add to your collection; slot it into a wand with Tab (inventory)', price: price(30), spell: entry });
+  if (depth >= DEEP_DEPTH) { // guaranteed Deep-catalog spell on the extra pedestal
+    const deep = spellEntry(rng, depth, pick(rng, [...DEEP_OFFENSE, ...DEEP_MODIFIERS]));
+    items.push({ id:'spell-deep', kind:'spell', title:`Deep Spell: ${spellDisplayName(deep)}`, desc:'A Depth-5+ secret spell — stronger than anything sold shallower down', price: price(55), spell: deep });
+  }
   items.push({ id:'heal', kind:'heal', title:'Rest at the Shrine', desc:'Restore all HP', price: price(15) });
   return items;
 }
