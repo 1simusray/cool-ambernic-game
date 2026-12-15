@@ -49,6 +49,7 @@ Fully playable with **D-pad + triggers alone** — aiming is automatic
 | **Potion** | **LT** | R | POT |
 | Interact / open / descend | A (context) | E | USE |
 | Pause | Start | Esc / P | ⏸ |
+| **Inventory** (pauses) | Back / Select | Tab / I | INV button |
 
 Manual aim (optional): hold the **right stick** or **mouse** while casting.
 Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/touch too.

@@ -111,6 +111,18 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   keys.add(e.code);
   latch.add(e.code);
+  if (e.code === 'Tab') e.preventDefault();
+  if (state === 'inventory') {
+    if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyI') { closeInventory(); return; }
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') { moveInvFocus(1); return; }
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') { moveInvFocus(-1); return; }
+    if (e.code === 'Enter' || e.code === 'Space') { activateInvFocus(); return; }
+    if (e.code === 'Digit1') { equipWand(0); return; }
+    if (e.code === 'Digit2') { equipWand(1); return; }
+    return;
+  }
+  if (e.code === 'Tab' || e.code === 'KeyI') { if (state === 'play') openInventory(); return; }
+  if ((e.code === 'Digit1' || e.code === 'Digit2') && state === 'play') { equipWand(e.code === 'Digit1' ? 0 : 1); return; }
   if (e.code === 'KeyM') toggleMute();
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (state === 'play') pauseGame(true); else if (state === 'pause') pauseGame(false);
@@ -151,6 +163,7 @@ function readInput() {
     potionPressed: false,
     interactPressed: false,
     pausePressed: false,
+    invPressed: false,
     _pad: pad, _rax: rax, _ray: ray,
     _raw: {
       jump: code('Space') || code('KeyW') || touchActs.has('jump') || padBtn(pad,0) || latch.has('Space') || latch.has('KeyW'),
@@ -160,6 +173,7 @@ function readInput() {
       potion: code('KeyR') || touchActs.has('potion') || padBtn(pad,6) || latch.has('KeyR'), // LT
       interact: code('KeyE') || touchActs.has('use') || padBtn(pad,0) || latch.has('KeyE'),
       pause: padBtn(pad,9),
+      inv: padBtn(pad,8) || latch.has('Tab') || latch.has('KeyI'),
     },
   };
 }
@@ -172,9 +186,10 @@ function finalizeInput(inp) {
   inp.potionPressed = r.potion && !prevInp.potion;
   inp.interactPressed = r.interact && !prevInp.interact;
   inp.pausePressed = r.pause && !prevInp.pause;
+  inp.invPressed = r.inv && !prevInp.inv;
   // gamepad A doubles as jump + interact: during play, A near an interactable
   // interacts instead (handled in update via nearInteractable()).
-  prevInp = { jump:r.jump, melee:r.melee, dash:r.dash, swap:r.swap, potion:r.potion, interact:r.interact, pause:r.pause };
+  prevInp = { jump:r.jump, melee:r.melee, dash:r.dash, swap:r.swap, potion:r.potion, interact:r.interact, pause:r.pause, inv:r.inv };
   latch.clear();
   return inp;
 }
@@ -355,7 +370,7 @@ function explode(x, y, radius, dmg, hostile) {
   burst(x, y, 30, '#ff9a3d', 420, 0.6, 5); burst(x, y, 14, '#ffd166', 260, 0.4, 4);
   shake = Math.max(shake, 7); sfx.boom();
   particles.push({ ring:true, x, y, r:radius, life:0.3, max:0.3, vx:0, vy:0, grav:0, color:'#ffb84d', size:3 });
-  if (!hostile) damageTerrain(x, y, clamp(dmg * 0.45, 8, 18), radius + 14); // crater in the rock
+  if (!hostile) damageTerrain(x, y, clamp(dmg * 0.45, 8, 18) * 0.25, Math.round(radius * 0.3) + 4); // crater — Fireball vs terrain: 75% shallower, tighter bite (enemy damage unchanged)
   if (!hostile) {
     for (const e of enemies) if (e.hp > 0) {
       const d = Math.hypot((e.x+e.w/2)-x, (e.y+e.h/2)-y);
@@ -809,6 +824,116 @@ function updateTinkerPad() { // gamepad B/A closes the tinker panel
   const b = padBtn(pad, 1), a = padBtn(pad, 0);
   if ((b && !tinker.bPrev) || (a && !tinker.aPrev)) closeTinker();
   tinker.bPrev = b; tinker.aPrev = a;
+}
+
+// ── Inventory: anytime menu, pauses the game ────────────────────────────────
+let inventory = null;
+function invButtons() { return [...document.querySelectorAll('#inventory-screen button')]; }
+function applyInvFocus() {
+  const btns = invButtons();
+  if (inventory) inventory.focus = clamp(inventory.focus, 0, Math.max(0, btns.length - 1));
+  btns.forEach((b, i) => b.classList.toggle('focused', !!inventory && i === inventory.focus));
+}
+function moveInvFocus(d) {
+  if (!inventory) return;
+  const btns = invButtons(); if (!btns.length) return;
+  inventory.focus = (inventory.focus + d + btns.length) % btns.length;
+  sfx.swap(); applyInvFocus();
+  btns[inventory.focus]?.scrollIntoView({ block: 'nearest' });
+}
+function activateInvFocus() { invButtons()[inventory?.focus ?? 0]?.click(); }
+function openInventory() {
+  if (state !== 'play') return;
+  state = 'inventory'; inventory = { focus: 0, padPrev: {} };
+  keys.clear(); latch.clear();
+  $('inventory-screen').classList.remove('hidden');
+  sfx.swap(); renderInventory();
+}
+function closeInventory() {
+  if (state !== 'inventory') return;
+  $('inventory-screen').classList.add('hidden');
+  inventory = null; state = 'play';
+  keys.clear(); latch.clear(); sfx.swap();
+}
+on('btn-inv-close', closeInventory);
+on('btn-inv', () => { if (state === 'play') openInventory(); else if (state === 'inventory') closeInventory(); });
+function equipWand(i) {
+  if (player.wandIndex !== i) {
+    player.wandIndex = i;
+    player.castCd = Math.max(player.castCd, 0.18);
+    sfx.swap();
+    if (state !== 'inventory') toast(`Wand: ${player.wands[i].name}`);
+  }
+  if (state === 'inventory') renderInventory();
+}
+function useConsumable(kind) {
+  if (kind === 'heal') {
+    if (player.potionsHeal <= 0) { toast('No heal potions — buy some at the shop.'); sfx.hit(); return; }
+    if (player.hp >= player.maxHp) { toast('Already at full HP.'); return; }
+    player.potionsHeal--; player.hp = Math.min(player.maxHp, player.hp + 45);
+    addText(player.x, player.y - 16, '+45 HP', '#7ee08a'); sfx.potion();
+  } else {
+    if (player.potionsShield <= 0) { toast('No aegis draughts — buy some at the shop.'); sfx.hit(); return; }
+    if (player.shield >= 80) { toast('Shield already full.'); return; }
+    player.potionsShield--; player.shield = Math.min(80, player.shield + 40);
+    addText(player.x, player.y - 16, '⛨ +40 shield', '#9be7ff'); sfx.potion();
+  }
+  renderInventory();
+}
+function renderInventory() {
+  const p = player;
+  $('inv-stats').innerHTML =
+    `❤ ${Math.ceil(p.hp)}/${p.maxHp} · ◆ ${Math.floor(p.mana)} mana · ▲ ${Math.round(p.fly)}% fly<br>` +
+    `◈ ${p.amber} amber · Depth ${floor.depth} · ☠ ${runStats.kills} kills · 👑 ${runStats.bosses} bosses · 🧰 ${runStats.chests} chests<br>` +
+    `${ARMOR_TIERS[p.armorTier].name} (${Math.round(ARMOR_TIERS[p.armorTier].dr * 100)}% reduction) · ${WEAPON_TIERS[p.weaponTier].name} (${WEAPON_TIERS[p.weaponTier].damage} dmg melee)`;
+  const wandsEl = $('inv-wands'); wandsEl.innerHTML = '';
+  p.wands.forEach((w, i) => {
+    const b = document.createElement('button');
+    b.className = 'shop-item wand-card' + (i === p.wandIndex ? ' equipped' : '');
+    b.innerHTML = `<span><span class="si-title">${i === p.wandIndex ? '▸ ' : ''}${i + 1}. ${w.name} <span style="color:${w.color}">(${w.rarity}${w.bossPower ? ' · boss power' : ''})</span></span><div class="si-desc">${describeWand(w)} · slots ${w.spells.length}/${w.slots}</div></span><span class="si-price">${i === p.wandIndex ? 'ACTIVE' : 'equip'}</span>`;
+    b.onclick = () => equipWand(i);
+    wandsEl.appendChild(b);
+  });
+  const active = p.wands[p.wandIndex];
+  $('inv-active-note').innerHTML = `Active wand: <b>${active.name}</b> — click a spell to slot it in, click a slotted spell to remove it (${active.spells.length}/${active.slots} slots used)`;
+  const owned = $('inv-spells'); owned.innerHTML = '';
+  for (const sid of p.ownedSpells) {
+    const chip = document.createElement('button');
+    const equipped = active.spells.includes(sid);
+    chip.className = 'spell-chip' + (equipped ? ' equipped' : '');
+    chip.textContent = `${equipped ? '✓ ' : ''}${SPELLS[sid].name}${SPELLS[sid].kind === 'modifier' ? ' (mod)' : ''}`;
+    chip.title = SPELLS[sid].desc;
+    chip.onclick = () => {
+      if (equipped) {
+        if (active.spells.length <= 1) { toast('A wand needs at least one spell.'); return; }
+        active.spells = active.spells.filter(sp => sp !== sid);
+      } else {
+        if (active.spells.length >= active.slots) { toast(`${active.name} has no free slots — remove a spell first.`); sfx.hit(); return; }
+        active.spells.push(sid);
+      }
+      active.castIndex = 0; sfx.swap(); renderInventory();
+    };
+    owned.appendChild(chip);
+  }
+  const cons = $('inv-consumables'); cons.innerHTML = '';
+  const hb = document.createElement('button');
+  hb.className = 'spell-chip'; hb.textContent = `♥ Heal potion ×${p.potionsHeal} — use`;
+  hb.onclick = () => useConsumable('heal'); cons.appendChild(hb);
+  const sb = document.createElement('button');
+  sb.className = 'spell-chip'; sb.textContent = `⛨ Aegis draught ×${p.potionsShield} — use`;
+  sb.onclick = () => useConsumable('shield'); cons.appendChild(sb);
+  applyInvFocus();
+}
+function updateInventoryPad() { // gamepad: D-pad/stick nav + A activate, Back/Start close
+  if (!inventory) return;
+  const pad = readPad(); if (!pad) return;
+  const dn = padBtn(pad, 13) || (pad.axes[1] || 0) > 0.6, up = padBtn(pad, 12) || (pad.axes[1] || 0) < -0.6;
+  const a = padBtn(pad, 0), back = padBtn(pad, 8) || padBtn(pad, 9);
+  if (dn && !inventory.padPrev.dn) moveInvFocus(1);
+  if (up && !inventory.padPrev.up) moveInvFocus(-1);
+  if (a && !inventory.padPrev.a) activateInvFocus();
+  if (back && !inventory.padPrev.back) closeInventory();
+  inventory.padPrev = { dn, up, a, back };
 }
 
 // ── Flow: start / pause / death ─────────────────────────────────────────────
@@ -1377,7 +1502,8 @@ function frame(now) {
 
   if (state === 'play') {
     const inp = finalizeInput(readInput());
-    if (inp.pausePressed) { pauseGame(true); }
+    if (inp.invPressed) { openInventory(); }
+    else if (inp.pausePressed) { pauseGame(true); }
     else {
       updatePlayer(dt, inp);
       for (const e of enemies) if (e.hp > 0) updateEnemy(e, dt);
@@ -1394,6 +1520,8 @@ function frame(now) {
     }
   } else if (state === 'tinker') {
     updateTinkerPad(); updateFx(dt);
+  } else if (state === 'inventory') {
+    updateInventoryPad();
   } else if (state === 'title' || state === 'dead') {
     updateFx(dt);
     if (floor && player) { // slow ambient pan behind menus
