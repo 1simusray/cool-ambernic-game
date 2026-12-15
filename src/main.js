@@ -89,7 +89,7 @@ function loadFloor(depth, shopFloor = false) {
   groundLoot = [];
   floor = shopFloor ? createShopFloor(depth) : createFloor(depth);
   if (shopFloor) {
-    const stock = makeShopStock(mulberry32((Math.random() * 1e9) | 0), depth, { armorTier: player.armorTier, weaponTier: player.weaponTier });
+    const stock = makeShopStock(mulberry32((Math.random() * 1e9) | 0), depth, { armorTier: player.armorTier, weaponTier: player.weaponTier, petOwned: !!player.pet });
     floor.shopItems = stock.map((item, i) => ({ x: floor.pedestalXs[i] + 32, y: 590, item }));
   }
   const scale = depthScale(depth);
@@ -1069,12 +1069,15 @@ function drawPet() {
   ctx.beginPath(); ctx.arc(look * 21, -5, pet.flash > 0 ? 4 : 2.6, 0, 7); ctx.fill();
   ctx.restore();
 }
+function spawnPet() {
+  pet = { x: floor.keeper.x + 95, y: floor.keeper.y - 105, vx: 0, vy: 0, shootT: 0.4, t: 0, flash: 0 };
+  burst(pet.x, pet.y, 24, '#ffd166', 220, .7, 4);
+}
 function buyPet(price) {
   if (player.amber < price) { toast(`Not enough amber (◈ ${player.amber}/${price})`); sfx.hit(); return; }
   player.amber -= price;
   player.pet = true; player.petLevel = 1;
-  pet = { x: floor.keeper.x + 95, y: floor.keeper.y - 105, vx: 0, vy: 0, shootT: 0.4, t: 0, flash: 0 };
-  burst(pet.x, pet.y, 24, '#ffd166', 220, .7, 4); sfx.portal();
+  spawnPet(); sfx.portal();
   toast('✦ Sparkwisp adopted! It shoots your foes and cannot be harmed. Frank can upgrade it later.');
   renderFrank();
 }
@@ -1216,6 +1219,7 @@ function buyShopItem(entry) {
         ? `✦ Upgraded! ${spellDisplayName(item.spell)} added to your collection${slotted ? ` and slotted into ${w.name}!` : ' — swap levels anytime with Tab (inventory).'}`
         : `Learned ${spellDisplayName(item.spell)}! Slot it in your inventory (Tab) or talk to Frank.`);
       break; }
+    case 'pet': player.pet = true; player.petLevel = 1; spawnPet(); sfx.portal(); toast('✦ Sparkwisp adopted! It shoots your foes and cannot be harmed. Frank can upgrade it later.'); break;
     case 'heal': player.hp = player.maxHp; toast('Fully rested at the shrine. ❤'); break;
   }
 }
@@ -1836,6 +1840,15 @@ function drawItemIcon(it, cx, cy) {
     ctx.fillStyle = col; ctx.fillRect(-11, -13, 22, 26);
     ctx.fillStyle = '#f2e9d8'; ctx.fillRect(-8, -9, 16, 18);
     ctx.fillStyle = col; ctx.font = 'bold 13px serif'; ctx.textAlign = 'center'; ctx.fillText('✦', 0, 4); ctx.textAlign = 'left';
+  } else if (it.kind === 'pet') { // mini Sparkwisp
+    const bob2 = Math.sin(time * 3) * 2; ctx.translate(0, bob2);
+    ctx.fillStyle = '#ffb84d'; ctx.beginPath(); ctx.moveTo(-8, 6); ctx.quadraticCurveTo(-18, 0, -20, -8); ctx.quadraticCurveTo(-10, -4, -7, 1); ctx.closePath(); ctx.fill();
+    const pg = ctx.createRadialGradient(0, -2, 2, 0, 0, 15);
+    pg.addColorStop(0, '#fff6dd'); pg.addColorStop(.55, '#ffd166'); pg.addColorStop(1, '#ff8c2e');
+    ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(0, 0, 12, 10.5, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ffb84d';
+    for (const sgn of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sgn * 7, -7); ctx.lineTo(sgn * 10, -16); ctx.lineTo(sgn * 2, -10); ctx.closePath(); ctx.fill(); }
+    ctx.fillStyle = '#231300'; ctx.beginPath(); ctx.arc(-3.5, -1, 1.7, 0, 7); ctx.arc(3.5, -1, 1.7, 0, 7); ctx.fill();
   } else { // shrine of rest
     ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(0, 0, 13, 0, 7); ctx.fill();
     ctx.fillStyle = '#c22e0e'; ctx.fillRect(-2, -8, 4, 16); ctx.fillRect(-8, -2, 16, 4);

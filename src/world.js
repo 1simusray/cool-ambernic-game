@@ -1,5 +1,5 @@
 // ── Dungeon Fall world: seeded RNG, procedural floors, shop stock ─────────
-import { OFFENSE, MODIFIERS, DEEP_OFFENSE, DEEP_MODIFIERS, DEEP_DEPTH, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth, spellEntry, spellDisplayName, enemyKindForDepth } from './data.js';
+import { OFFENSE, MODIFIERS, DEEP_OFFENSE, DEEP_MODIFIERS, DEEP_DEPTH, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth, spellEntry, spellDisplayName, enemyKindForDepth, petPrice } from './data.js';
 
 /** Deterministic RNG (mulberry32) so a seed always builds the same floor. */
 export function mulberry32(seed) {
@@ -196,7 +196,7 @@ export function xGap(a, b) {
 }
 
 // ── Shop ────────────────────────────────────────────────────────────────────
-export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0 } = {}) {
+export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0, petOwned = false } = {}) {
   const items = [];
   const price = (base, mul = 1) => Math.round((base + depth * 14) * mul);
   // Tiers 5+ (Voidforged/Abyssal gear) only appear from Depth 5 down.
@@ -219,6 +219,13 @@ export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0 } = {}
     const deep = spellEntry(rng, depth, pick(rng, [...DEEP_OFFENSE, ...DEEP_MODIFIERS]));
     items.push({ id:'spell-deep', kind:'spell', title:`Deep Spell: ${spellDisplayName(deep)}`, desc:'A Depth-5+ secret spell — stronger than anything sold shallower down', price: price(55), spell: deep });
   }
-  items.push({ id:'heal', kind:'heal', title:'Rest at the Shrine', desc:'Restore all HP', price: price(15) });
+  // Until adopted, the pet sits on the shrine's pedestal at Depth 5+ —
+  // buyable on ANY later shop visit, not just the Depth-5 one (Frank's
+  // dialogue sells it too). Once owned, the shrine is back.
+  if (depth >= DEEP_DEPTH && !petOwned) {
+    items.push({ id:'pet', kind:'pet', title:'Adopt a Sparkwisp', desc:'A plucky spirit companion: follows you, shoots foes, phases through rock — cannot be harmed. Frank can upgrade it.', price: petPrice(depth) });
+  } else {
+    items.push({ id:'heal', kind:'heal', title:'Rest at the Shrine', desc:'Restore all HP', price: price(15) });
+  }
   return items;
 }

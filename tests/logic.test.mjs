@@ -248,6 +248,18 @@ test('Depth-5 catalog gating: wands and shop stock', () => {
   const s4 = makeShopStock(mulberry32(7), 4, { armorTier: 4, weaponTier: 4 });
   assert.ok(!s4.some(s => s.kind === 'armor' || s.kind === 'weapon'), 'no armor/weapon past the old max at Depth 4');
   assert.ok(!s4.some(s => s.kind === 'spell' && deepIds.has(spellBaseId(s.spell))), 'no deep spells sold at Depth 4');
+  // pet on a pedestal at Depth 5+ until adopted — buyable at ANY later shop,
+  // and the shrine comes back once it's yours
+  for (const d of [5, 6, 9, 20]) {
+    const s = makeShopStock(mulberry32(7), d, { armorTier: 0, weaponTier: 0, petOwned: false });
+    const petItem = s.find(x => x.kind === 'pet');
+    assert.ok(petItem && petItem.price === petPrice(d), `pet pedestal item at Depth ${d}`);
+    assert.ok(!s.some(x => x.kind === 'heal'), 'pet takes the shrine pedestal until adopted');
+    assert.ok(s.length <= createShopFloor(d, 1).pedestalXs.length, 'stock fits the pedestals');
+    const owned = makeShopStock(mulberry32(7), d, { armorTier: 0, weaponTier: 0, petOwned: true });
+    assert.ok(!owned.some(x => x.kind === 'pet') && owned.some(x => x.kind === 'heal'), `shrine back (no pet item) once owned at Depth ${d}`);
+  }
+  assert.ok(!makeShopStock(mulberry32(7), 4, {}).some(x => x.kind === 'pet'), 'no pet pedestal before Depth 5');
 });
 
 test('Depth-5 monsters: new kinds spawn only deep, and hit harder than the shallow roster', () => {
