@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, wandLoadout, paletteForDepth } from '../src/data.js';
-import { mulberry32, createFloor, createShopFloor, surfaceYAt, xGap, makeShopStock } from '../src/world.js';
+import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
   const a = mulberry32(42), b = mulberry32(42);
@@ -95,4 +95,20 @@ test('palettes start brown and darken with depth', () => {
   const lum = c => c.match(/\d+/g).reduce((a, b) => a + +b, 0);
   assert.ok(lum(p9.rock) < lum(p1.rock), 'deep rock should be darker than brown level-1 rock');
   assert.ok(lum(p1.rock) > 180, 'level 1 rock should be a warm mid-brown');
+});
+
+test('carveRect carves from the struck edge and respects minimums', () => {
+  const wall = { x: 0, y: 100, w: 200, h: 250, type: 'wallL' };
+  assert.equal(carveRect(wall, 199, 200, 6), true); // hit on right face
+  assert.equal(wall.w, 194); assert.equal(wall.x, 0);
+  assert.equal(carveRect(wall, 3, 200, 6), true);   // hit on left face
+  assert.equal(wall.x, 6); assert.equal(wall.w, 188);
+  assert.equal(carveRect(wall, 100, 101, 8), true); // hit on top
+  assert.equal(wall.y, 108); assert.equal(wall.h, 242);
+  const tiny = { x: 0, y: 0, w: 14, h: 40, type: 'ridge' };
+  assert.equal(carveRect(tiny, 13, 39, 6), true); assert.equal(tiny.w, 12); assert.equal(tiny.h, 40); // clamped to a 12px sliver
+});
+test('counter and pedestals are indestructible', () => {
+  assert.equal(carveRect({ x: 0, y: 0, w: 300, h: 70, type: 'counter' }, 10, 10, 20), false);
+  assert.equal(carveRect({ x: 0, y: 0, w: 64, h: 40, type: 'pedestal' }, 10, 10, 20), false);
 });

@@ -4,7 +4,7 @@
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
 import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, depthScale, makeWand, wandLoadout, describeWand, paletteForDepth } from './data.js';
-import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt } from './world.js';
+import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -268,6 +268,7 @@ function meleeAttack() {
   const box = { x: cx - 30, y: cy - 30, w: 60, h: 60 };
   let hitAny = false;
   for (const e of enemies) if (e.hp > 0 && overlap(box, e)) { damageEnemy(e, dmg, player.facing * 260); hitAny = true; }
+  if (damageTerrain(cx, cy, 5, 26)) hitAny = true; // sword bites stone as well
   sfx.swing();
   for (let i = 0; i < 6; i++) particles.push({ x:cx + rr(Math.random,-24,24), y:cy + rr(Math.random,-26,26), vx:player.facing * rr(Math.random,80,220), vy:rr(Math.random,-60,60), life:0.25, max:0.25, color:'#fff', size:2.5, grav:0 });
   return hitAny ? 0.32 : 0.28;
@@ -294,10 +295,22 @@ function killEnemy(e) {
   else if (roll < 0.16) pickups.push({ kind:'potion-heal', x:e.x+e.w/2, y:e.y+e.h/2, vx:0, vy:-160, val:1, t:0 });
 }
 
+/** Spells (and your sword) chip away at the cavern: each hit carves a few
+ * pixels off the struck face, so sustained fire digs tunnels through walls. */
+function damageTerrain(x, y, depth, radius = 10) {
+  let carved = false;
+  for (const p of floor.platforms) {
+    const nx = clamp(x, p.x, p.x + p.w), ny = clamp(y, p.y, p.y + p.h);
+    if (Math.hypot(x - nx, y - ny) <= radius && carveRect(p, x, y, depth)) carved = true;
+  }
+  if (carved) { burst(x, y, 7, '#9a744a', 170, .35, 2.5); shake = Math.max(shake, 1.5); }
+  return carved;
+}
 function explode(x, y, radius, dmg, hostile) {
   burst(x, y, 30, '#ff9a3d', 420, 0.6, 5); burst(x, y, 14, '#ffd166', 260, 0.4, 4);
   shake = Math.max(shake, 7); sfx.boom();
   particles.push({ ring:true, x, y, r:radius, life:0.3, max:0.3, vx:0, vy:0, grav:0, color:'#ffb84d', size:3 });
+  if (!hostile) damageTerrain(x, y, clamp(dmg * 0.45, 8, 18), radius + 14); // crater in the rock
   if (!hostile) {
     for (const e of enemies) if (e.hp > 0) {
       const d = Math.hypot((e.x+e.w/2)-x, (e.y+e.h/2)-y);
@@ -389,7 +402,7 @@ function updateProjectiles(dt) {
     const hitSolid = floor.platforms.some(pl => p.x > pl.x - p.r && p.x < pl.x + pl.w + p.r && p.y > pl.y - p.r && p.y < pl.y + pl.h + p.r);
     if (hitSolid || p.x < 0 || p.x > floor.width || p.y > floor.height + 80) {
       if (p.explosive) explode(p.x, p.y, p.explosive, p.dmg, p.hostile);
-      else burst(p.x, p.y, 5, p.color, 140, .3, 2.5);
+      else { burst(p.x, p.y, 5, p.color, 140, .3, 2.5); if (!p.hostile) damageTerrain(p.x, p.y, clamp(p.dmg * 0.35, 3, 9), 9); }
       p.life = 0; continue;
     }
     if (p.hostile) {
@@ -1248,6 +1261,8 @@ window.__ambernic = {
   get state() { return state; },
   teleportToPortal() { player.x = floor.portal.x + 10; player.y = floor.portal.y; player.vx = 0; player.vy = 0; },
   giveAmber(n) { player.amber += n; },
+  damageTerrain,
+  carveRect,
 };
 
 // Boot: ambient floor behind the title screen

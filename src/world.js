@@ -152,6 +152,28 @@ export function createShopFloor(depth, seed = (Math.random() * 1e9) | 0) {
   };
 }
 
+/**
+ * Carve a chip out of a terrain rect from whichever edge the hit landed on.
+ * Returns true if any rock was removed. Counter/pedestals are indestructible;
+ * a rect never shrinks below a 12px sliver this way.
+ */
+export function carveRect(rect, hx, hy, depth) {
+  if (rect.type === 'counter' || rect.type === 'pedestal') return false;
+  const edges = [
+    [Math.max(0, hx - rect.x), 'l'],
+    [Math.max(0, rect.x + rect.w - hx), 'r'],
+    [Math.max(0, hy - rect.y), 't'],
+    [Math.max(0, rect.y + rect.h - hy), 'b'],
+  ].sort((a, b) => a[0] - b[0]);
+  for (const [, side] of edges) {
+    if (side === 'l') { const amt = Math.min(depth, rect.w - 12); if (amt >= 2) { rect.x += amt; rect.w -= amt; return true; } }
+    else if (side === 'r') { const amt = Math.min(depth, rect.w - 12); if (amt >= 2) { rect.w -= amt; return true; } }
+    else if (side === 't') { const amt = Math.min(depth, rect.h - 12); if (amt >= 2) { rect.y += amt; rect.h -= amt; return true; } }
+    else { const amt = Math.min(depth, rect.h - 12); if (amt >= 2) { rect.h -= amt; return true; } }
+  }
+  return false;
+}
+
 /** Interval gap between two platforms (≤0 means they overlap in x). */
 export function xGap(a, b) {
   if (a.x + a.w < b.x) return b.x - (a.x + a.w);
