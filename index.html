@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#120c1e">
+<meta name="mobile-web-app-capable" content="yes">
+<title>AMBERNIC — Descent of Wands</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style> /* critical styles inline so first paint works even before CSS loads */
+html,body{margin:0;height:100%;background:#120c1e;overflow:hidden}
+</style>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div class="hud-left">
+    <div class="bar-row"><span class="bar-label">❤</span><div class="bar"><div id="hp-fill" class="fill hp"></div><span id="hp-text" class="bar-text"></span></div></div>
+    <div class="bar-row"><span class="bar-label">◆</span><div class="bar"><div id="mana-fill" class="fill mana"></div><span id="mana-text" class="bar-text"></span></div></div>
+    <div id="shield-row" class="bar-row hidden"><span class="bar-label">⛨</span><div class="bar thin"><div id="shield-fill" class="fill shield"></div></div></div>
+    <div id="wand-info" class="wand-info"></div>
+  </div>
+  <div class="hud-right">
+    <div id="amber" class="amber">◈ 0 Amber</div>
+    <div id="depth-label" class="depth-label">Depth 1</div>
+    <div class="hud-buttons">
+      <button id="btn-touch" title="Toggle touch controls">PAD</button>
+      <button id="btn-mute" title="Mute (M)">♪</button>
+      <button id="btn-pause" title="Pause (Esc)">❚❚</button>
+    </div>
+    <div id="potion-info" class="potion-info"></div>
+  </div>
+  <div id="progress-wrap" title="Descent progress"><div id="progress-fill"></div><span id="progress-portal">▼ shaft</span></div>
+</div>
+
+<div id="toast" class="hidden"></div>
+<div id="prompt" class="hidden"></div>
+
+<!-- Touch controls: virtual D-pad + buttons/triggers (shown on touch devices or via 🎮) -->
+<div id="touch">
+  <div class="dpad">
+    <button data-act="up" class="dp-up">▲</button>
+    <button data-act="left" class="dp-left">◀</button>
+    <button data-act="right" class="dp-right">▶</button>
+    <button data-act="down" class="dp-down">▼</button>
+  </div>
+  <div class="touch-btns">
+    <button data-act="dash" class="tb small">DASH</button>
+    <button data-act="swap" class="tb small">SWAP</button>
+    <button data-act="potion" class="tb small">POT</button>
+    <button data-act="melee" class="tb small">ATK</button>
+    <button data-act="use" class="tb small">USE</button>
+    <button data-act="jump" class="tb">JUMP</button>
+    <button data-act="cast" class="tb big">CAST</button>
+  </div>
+</div>
+
+<!-- Title -->
+<div id="title-screen" class="overlay">
+  <div class="panel title-panel">
+    <div class="game-logo">AMBERNIC</div>
+    <div class="subtitle">Descent of Wands</div>
+    <p class="lore">Fight down an endless, ever-deeper dungeon. Loot strange wands,
+      hoard <b class="amber-txt">amber</b>, and spend it in the shop between floors —
+      armour, weapons, potions and spells. Death is permanent. The shaft is not.</p>
+    <button id="btn-start" class="big-btn">▶ &nbsp;Descend</button>
+    <p id="best-line" class="best-line"></p>
+    <details class="controls-help">
+      <summary>Controls — gamepad / keyboard / touch</summary>
+      <table>
+        <tr><th>Action</th><th>Gamepad</th><th>Keyboard</th><th>Touch</th></tr>
+        <tr><td>Move</td><td>Left stick / D-pad</td><td>A D / ← →</td><td>Virtual D-pad</td></tr>
+        <tr><td>Jump</td><td>A (Cross)</td><td>Space / W</td><td>JUMP</td></tr>
+        <tr><td>Cast wand</td><td><b>RT</b></td><td>Mouse / J</td><td>CAST</td></tr>
+        <tr><td>Melee weapon</td><td>X</td><td>F</td><td>ATK</td></tr>
+        <tr><td>Swap wand</td><td>RB or Y</td><td>Q</td><td>SWAP</td></tr>
+        <tr><td>Dash</td><td>B or LB</td><td>Shift / K</td><td>DASH</td></tr>
+        <tr><td>Potion</td><td><b>LT</b></td><td>R</td><td>POT</td></tr>
+        <tr><td>Interact / descend</td><td>A (context)</td><td>E</td><td>USE</td></tr>
+        <tr><td>Pause</td><td>Start</td><td>Esc / P</td><td>❚❚ button</td></tr>
+      </table>
+      <p class="hint">Aiming is automatic (nearest monster) so a D-pad alone is enough.
+         Hold the right stick or mouse to aim manually. In the shop: D-pad ↑↓ + A/RT to buy.</p>
+    </details>
+  </div>
+</div>
+
+<!-- Shop -->
+<div id="shop-screen" class="overlay hidden">
+  <div class="panel shop-panel">
+    <h2>◈ The Between-Floors Shop</h2>
+    <div class="shop-amber amber-txt" id="shop-amber"></div>
+    <div id="shop-items"></div>
+    <h3>✦ Tinker — wand spells</h3>
+    <div id="tinker-info" class="tinker-info"></div>
+    <div id="owned-spells" class="owned-spells"></div>
+    <div class="shop-actions">
+      <button id="btn-descend" class="big-btn">▼ &nbsp;Descend to Depth <span id="next-depth"></span></button>
+    </div>
+    <p class="hint">D-pad ↑ ↓ + A / RT to buy · B to descend · mouse &amp; touch work too.</p>
+  </div>
+</div>
+
+<!-- Pause -->
+<div id="pause-screen" class="overlay hidden">
+  <div class="panel">
+    <h2>❚❚ Paused</h2>
+    <p id="pause-stats"></p>
+    <button id="btn-resume" class="big-btn">Resume</button>
+    <button id="btn-quit" class="small-btn">Abandon run</button>
+  </div>
+</div>
+
+<!-- Game over -->
+<div id="death-screen" class="overlay hidden">
+  <div class="panel">
+    <h2 class="death-title">☠ The shaft claims another</h2>
+    <p id="death-stats"></p>
+    <button id="btn-retry" class="big-btn">▶ &nbsp;New run</button>
+  </div>
+</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

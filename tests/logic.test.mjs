@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, wandLoadout } from '../src/data.js';
+import { mulberry32, createFloor, xGap, makeShopStock } from '../src/world.js';
+
+test('mulberry32 is deterministic', () => {
+  const a = mulberry32(42), b = mulberry32(42);
+  for (let i = 0; i < 20; i++) assert.equal(a(), b());
+});
+
+test('floor chain always descends and is traversable (x-overlap)', () => {
+  for (const depth of [1, 2, 5, 10]) {
+    const f = createFloor(depth, 1234 + depth);
+    assert.ok(f.chain.length >= 5, `depth ${depth} chain too short`);
+    for (let i = 1; i < f.chain.length; i++) {
+      assert.ok(f.chain[i].y > f.chain[i - 1].y, 'chain must go DOWN');
+      assert.ok(xGap(f.chain[i - 1], f.chain[i]) <= 180, `gap too wide at depth ${depth} step ${i}: ${xGap(f.chain[i-1], f.chain[i])}`);
+    }
+    assert.ok(f.portal.y > f.spawn.y + 500);
+    assert.ok(f.chests.length >= 1);
+    assert.ok(f.spawns.length > 0);
+    assert.ok(f.height > 0 && f.width === 1800);
+  }
+});
+
+test('wands: valid unique spells within slots', () => {
+  const rng = mulberry32(7);
+  for (let d = 1; d <= 12; d++) {
+    for (let i = 0; i < 30; i++) {
+      const w = makeWand(rng, d);
+      assert.ok(w.spells.length >= 1 && w.spells.length <= w.slots);
+      assert.ok(w.slots >= 2 && w.slots <= 4);
+      assert.equal(new Set(w.spells).size, w.spells.length, 'duplicate spells');
+      for (const s of w.spells) assert.ok(SPELLS[s], `unknown spell ${s}`);
+      const load = wandLoadout(w);
+      assert.ok(load.offense.length >= 1);
+      assert.ok(load.projectiles >= 1);
+    }
+  }
+});
+
+test('wandLoadout applies modifiers', () => {
+  const w = { name:'t', rarity:'Common', color:'#fff', slots:4, spells:['bolt','scatter','homing','heavy'], damageMul:1, castRate:3, manaCost:6, spread:5, castIndex:0 };
+  const l = wandLoadout(w);
+  assert.equal(l.projectiles, 3);
+  assert.equal(l.homing, true);
+  assert.ok(Math.abs(l.damageMul - 1.8 * 0.8) < 1e-9);
+  assert.equal(l.offense[0].id, 'bolt');
+});
+
+test('difficulty scales with depth', () => {
+  const a = depthScale(1), b = depthScale(5), c = depthScale(10);
+  assert.ok(b.hpMul > a.hpMul && c.hpMul > b.hpMul);
+  assert.ok(b.count >= a.count && c.count >= b.count);
+  assert.ok(c.height > a.height);
+});
+
+test('shop stock covers categories with sane prices', () => {
+  const rng = mulberry32(99);
+  const stock = makeShopStock(rng, 3, { armorTier:0, weaponTier:0 });
+  const kinds = stock.map(s => s.kind);
+  for (const k of ['armor','weapon','wand','potion-heal','potion-shield','spell','heal']) assert.ok(kinds.includes(k), `missing ${k}`);
+  for (const s of stock) assert.ok(s.price > 0 && Number.isFinite(s.price));
+  const maxed = makeShopStock(rng, 3, { armorTier:ARMOR_TIERS.length - 1, weaponTier:WEAPON_TIERS.length - 1 });
+  assert.ok(!maxed.some(s => s.kind === 'armor') && !maxed.some(s => s.kind === 'weapon'));
+});

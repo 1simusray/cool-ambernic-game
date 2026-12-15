@@ -1,0 +1,99 @@
+# ◈ AMBERNIC — Descent of Wands
+
+An arcade **Noita-like** dungeon descent for **Android + browser**.
+
+Fight down endless procedural floors. Loot strange wands and spells, hoard
+**amber**, and spend it in the shop that appears between levels — armour,
+weapons, potions and spells. Tinker your wand there. Then descend deeper,
+where everything is faster,meaner and richer. Death is permanent (permadeath);
+your best depth is saved.
+
+## Play
+
+**Browser:** serve the folder and open it:
+
+```bash
+npm start          # python3 -m http.server 8000
+# → http://localhost:8000
+```
+
+Works from any static host (itch.io, Netlify, GitHub Pages…). No build step,
+no dependencies at runtime — just HTML/CSS/JS modules.
+
+**Android (Capacitor wrapper around the same web build):**
+
+```bash
+npm install
+npm run build:web         # copies the game into dist/ (Capacitor's webDir)
+npx cap add android       # once only
+npx cap sync              # after every web change: build:web && sync
+npx cap open android      # build/run in Android Studio → generate signed .aab
+```
+
+A Bluetooth/USB gamepad works on Android Chrome & in the app; without one,
+on-screen touch controls appear automatically (toggle with 🎮 in the HUD).
+
+## Controls
+
+Fully playable with **D-pad + triggers alone** — aiming is automatic
+(nearest monster, or facing direction), so no right stick / mouse is required.
+
+| Action | Gamepad | Keyboard / mouse | Touch |
+|---|---|---|---|
+| Move | Left stick / **D-pad** | A D / ← → | Virtual D-pad |
+| Jump | A (Cross) | Space / W / ↑ | JUMP |
+| **Cast wand** | **RT** | Mouse hold / J | CAST |
+| Melee weapon | X | F | ATK |
+| Swap wand (×2) | RB or Y | Q | SWAP |
+| Dash (i-frames) | B or LB | Shift / K | DASH |
+| **Potion** | **LT** | R | POT |
+| Interact / open / descend | A (context) | E | USE |
+| Pause | Start | Esc / P | ⏸ |
+
+Manual aim (optional): hold the **right stick** or **mouse** while casting.
+Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/touch too.
+
+## How it plays
+
+1. **Descend** — a guaranteed-traversable chain of cavern platforms drops to a
+   portal at the bottom. Greedy side-alcoves hide chests (amber, potions,
+   wands, spells).
+2. **Fight** — Crawlers patrol & hop at you, Gloom Bats dive, Spitter Maws
+   shoot. Elites (👑) are worth triple amber.
+3. **Loot wands** — every wand has damage ×, cast rate, mana cost, spread and
+   2–4 spell slots. Spells: Ember Bolt, Fireball (explosive!), Frost Shard
+   (slow), Arc Lightning (chains) + modifiers Scatter / Homing / Pierce / Heavy.
+   You carry **two** wands; swap with RB/Q.
+4. **Shop between floors** — the portal leads to a safe shop: next-tier
+   **armour** (+HP, % reduction), **melee weapons**, fresh **wands**, **potions**
+   (LT uses heal, then shield), **spells**, and a shrine heal. **Tinker** there:
+   slot any spell you've learned into either wand (Noita-style).
+5. **Go deeper** — depth ↑ ⇒ monsters ↑HP/↑damage/↑speed/↑count, floors get
+   longer, palettes change, lava pools appear. How deep can you get?
+
+## Project layout
+
+```
+index.html        shell: HUD, touch controls, title/shop/pause/death overlays
+styles.css        all UI styling (gamepad-focus rings in shop, touch layout)
+src/main.js       engine: game loop, input (kbd/mouse/gamepad/touch), physics,
+                  combat, AI, rendering (Canvas 2D, procedural pixel-art)
+src/data.js       spells / wands / enemy defs / armour & weapon tiers / scaling
+src/world.js      seeded RNG, procedural floor generation, shop stock
+src/audio.js      WebAudio synth SFX (zero audio assets)
+tests/            node:test unit tests for the pure logic (world/wands/shop)
+```
+
+Pure logic (`data.js`, `world.js`) has no DOM and is unit-tested:
+
+```bash
+npm test
+```
+
+## Roadmap ideas
+
+- More spell combos (trigger/wrap spells), burning & wet status, destructible terrain
+- Mini-map / depth "what's below" peek, boss every 5th depth guarding double loot
+- Daily-seed runs + localStorage unlocks between runs (roguelite meta)
+- Native Godot port *only if* we outgrow the web build — the web build already
+  covers browser + Android from one codebase
