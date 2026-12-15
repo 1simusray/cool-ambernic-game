@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, paletteForDepth } from '../src/data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, paletteForDepth } from '../src/data.js';
 import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
@@ -34,8 +34,8 @@ test('wands: valid unique spells within slots', () => {
       const w = makeWand(rng, d);
       assert.ok(w.spells.length >= 1 && w.spells.length <= w.slots);
       assert.ok(w.slots >= 2 && w.slots <= 4);
-      assert.equal(new Set(w.spells).size, w.spells.length, 'duplicate spells');
-      for (const s of w.spells) assert.ok(SPELLS[s], `unknown spell ${s}`);
+      assert.equal(new Set(w.spells.map(spellBaseId)).size, w.spells.length, 'duplicate spell bases');
+      for (const s of w.spells) { assert.ok(SPELLS[spellBaseId(s)], `unknown spell ${s}`); assert.ok(spellLevel(s) >= 1 && spellLevel(s) <= 3); }
       const load = wandLoadout(w);
       assert.ok(load.offense.length >= 1);
       assert.ok(load.projectiles >= 1);
@@ -148,4 +148,19 @@ test('boss drop roll yields wand or spellslot', () => {
   assert.equal(bossDropKind(() => 0.99), 'wand');
   const f = createFloor(2, 5);
   assert.ok(Array.isArray(f.lava));
+});
+
+test('spell levels ramp with depth and scale stats', () => {
+  assert.equal(rollSpellLevel(() => 0.9, 1), 1);
+  assert.equal(rollSpellLevel(() => 0.02, 1), 2);   // within the ~3% II band at depth 1 (rare)
+  assert.equal(rollSpellLevel(() => 0.005, 10), 3); // III band exists by depth 10
+  assert.equal(rollSpellLevel(() => 0.5, 20), 2);
+  assert.equal(spellDisplayName('fireball#3'), 'Fireball III');
+  assert.equal(spellDisplayName('bolt'), 'Ember Bolt');
+  const w = { name: 't', rarity: 'Epic', color: '#fff', slots: 3, spells: ['fireball#3', 'scatter#2', 'dig'], damageMul: 1, castRate: 3, manaCost: 6, spread: 5, castIndex: 0 };
+  const load = wandLoadout(w);
+  const fb = load.offense.find(o => o.id === 'fireball');
+  assert.ok(Math.abs(fb.damage - 30 * 2.6) < 1e-9, 'III damage scaled');
+  assert.equal(load.projectiles, 4); // Scatter II: +3
+  assert.ok(load.offense.some(o => o.id === 'dig' && o.dig === 10));
 });

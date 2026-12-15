@@ -70,7 +70,8 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
 2. **Fight** — Crawlers patrol & hop at you, Gloom Bats dive, Spitter Maws
    shoot. Elites (👑) are worth triple amber.
 3. **Loot wands** — every wand has damage ×, cast rate, mana cost, spread and
-   2–4 spell slots. Spells: Ember Bolt, Fireball (explosive!), Frost Shard
+   2–4 spell slots. Found spells can be **level II/III** — stronger versions
+   (more damage, heartier modifiers) that get more common the deeper you go. Spells: Ember Bolt, Fireball (explosive!), Frost Shard, Digging Bolt (weak vs monsters, tears rock at ~75% of a classic Fireball blast)
    (slow), Arc Lightning (chains) + modifiers Scatter / Homing / Pierce / Heavy.
    You carry **two** wands; swap with RB/Q.
 4. **Shop between floors** — the portal leads to a real cavern shop room: walk to a pedestal, press USE to buy (armour / weapons / wands / potions / spells / shrine heal), talk to **Branna the Keeper** behind the counter to tinker, then take the shaft down. Next-tier

@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, bossDropKind, wandLoadout, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, bossDropKind, wandLoadout, spellBaseId, spellDisplayName, spellEntry, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
@@ -308,10 +308,10 @@ function castWand(inp) {
       vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
       r: spell.radius, dmg: spell.damage * load.damageMul, color: spell.color, id: spell.id,
       gravity: spell.gravity, explosive: spell.explosive || 0, slow: spell.slow || 0, slowTime: spell.slowTime || 0,
-      chain: spell.chain || 0, homing: load.homing, pierce: load.pierce, hostile:false, hit:new Set(), life:2.2,
+      chain: spell.chain || 0, homing: load.homing, homingTurn: load.homingTurn || 0, pierce: load.pierce, hostile:false, hit:new Set(), life:2.2, digDepth: spell.dig ? spell.dig * load.damageMul : 0,
     });
   }
-  ({ bolt:sfx.cast, fireball:sfx.fire, frost:sfx.cast, lightning:sfx.zap }[spell.id] || sfx.cast)();
+  ({ bolt:sfx.cast, fireball:sfx.fire, frost:sfx.cast, lightning:sfx.zap, dig:sfx.hit }[spell.id] || sfx.cast)();
   burst(player.x + player.w/2 + Math.cos(base)*26, player.y + player.h/2 + Math.sin(base)*14, 4, spell.color, 120, 0.25, 2.5);
   shake = Math.max(shake, spell.id === 'fireball' ? 3 : 1);
   return Math.max(0.13, 1 / wand.castRate);
@@ -534,7 +534,7 @@ function updateProjectiles(dt) {
       if (t) {
         const want = Math.atan2((t.y+t.h/2)-p.y, (t.x+t.w/2)-p.x), cur = Math.atan2(p.vy, p.vx);
         let diff = want - cur; while (diff > Math.PI) diff -= 2*Math.PI; while (diff < -Math.PI) diff += 2*Math.PI;
-        const sp = Math.hypot(p.vx, p.vy), na = cur + clamp(diff, -2.3*dt, 2.3*dt);
+        const turn = (p.homingTurn || 2.3) * dt; const sp = Math.hypot(p.vx, p.vy), na = cur + clamp(diff, -turn, turn);
         p.vx = Math.cos(na) * sp; p.vy = Math.sin(na) * sp;
       }
     }
@@ -545,7 +545,7 @@ function updateProjectiles(dt) {
     const hitSolid = floor.platforms.some(pl => p.x > pl.x - p.r && p.x < pl.x + pl.w + p.r && p.y > pl.y - p.r && p.y < pl.y + pl.h + p.r);
     if (hitSolid || p.x < 0 || p.x > floor.width || p.y > floor.height + 80) {
       if (p.explosive) explode(p.x, p.y, p.explosive, p.dmg, p.hostile);
-      else { burst(p.x, p.y, 5, p.color, 140, .3, 2.5); if (!p.hostile) damageTerrain(p.x, p.y, clamp(p.dmg * 0.35, 3, 9), 9); }
+      else { burst(p.x, p.y, 5, p.color, 140, .3, 2.5); if (!p.hostile) { if (p.digDepth) damageTerrain(p.x, p.y, p.digDepth, 80); else damageTerrain(p.x, p.y, clamp(p.dmg * 0.35, 3, 9), 9); } }
       p.life = 0; continue;
     }
     if (p.hostile) {
@@ -558,6 +558,7 @@ function updateProjectiles(dt) {
           p.hit.add(e);
           if (p.slow) e.slowT = Math.max(e.slowT, p.slowTime);
           damageEnemy(e, p.dmg, p.vx * 0.18);
+          if (p.digDepth && !p.hostile) damageTerrain(p.x, p.y, p.digDepth * 0.7, 56); // digs under the victim too
           if (p.chain && e.hp > 0) {
             const t2 = enemies.filter(o => o !== e && o.hp > 0).sort((a,b) => dist2(o,{x:p.x,y:p.y}) - dist2(b,{x:p.x,y:p.y}))[0];
             if (t2 && Math.hypot((t2.x+t2.w/2)-p.x, (t2.y+t2.h/2)-p.y) < 240) {
@@ -642,7 +643,7 @@ function openChest(c) {
   const roll = Math.random();
   if (roll < 0.18) groundLoot.push({ kind:'wand', x:c.x + 60, y:c.y - 8, wand:makeWand(rng, depth + 1), t:0 });
   else if (roll < 0.42) {
-    const spell = ['bolt','fireball','frost','lightning','scatter','homing','pierce','heavy'][Math.floor(Math.random()*8)];
+    const spell = spellEntry(Math.random, depth, ['bolt','fireball','frost','lightning','dig','scatter','homing','pierce','heavy'][Math.floor(Math.random() * 9)]);
     groundLoot.push({ kind:'spell', x:c.x + 60, y:c.y - 8, spell, t:0 });
   } else if (roll < 0.62) pickups.push({ kind:'potion-heal', x:c.x+22, y:c.y-6, vx:60, vy:-200, val:1, t:0 });
   else pickups.push({ kind:'heart', x:c.x+22, y:c.y-6, vx:-40, vy:-200, val:22, t:0 });
@@ -668,8 +669,8 @@ function takeLoot(l) {
   } else {
     if (!player.ownedSpells.includes(l.spell)) player.ownedSpells.push(l.spell);
     const w = player.wands[player.wandIndex];
-    if (w.spells.length < w.slots && !w.spells.includes(l.spell)) { w.spells.push(l.spell); toast(`Learned ${SPELLS[l.spell].name} — slotted into ${w.name}!`); }
-    else toast(`Learned ${SPELLS[l.spell].name}! Slot it into a wand at the shop (tinker).`);
+    if (w.spells.length < w.slots && !w.spells.some(e2 => spellBaseId(e2) === spellBaseId(l.spell))) { w.spells.push(l.spell); toast(`Learned ${spellDisplayName(l.spell)} — slotted into ${w.name}!`); }
+    else toast(`Learned ${spellDisplayName(l.spell)}! Slot it into a wand in your inventory (Tab) or at Branna's.`);
     groundLoot = groundLoot.filter(x => x !== l);
     sfx.pickup();
   }
@@ -686,7 +687,7 @@ function currentPrompt() {
   if (nearPortal()) return '▼ A / E / USE — Enter the between-floors shop';
   if (nearChest()) return '✦ A / E / USE — Open chest';
   const l = nearLoot();
-  if (l) return l.kind === 'wand' ? `✦ A / E / USE — Take ${l.wand.name}` : l.kind === 'spellslot' ? `✦ A / E / USE — Add a spell slot to equipped ${player.wands[player.wandIndex].name}` : `✦ A / E / USE — Learn ${SPELLS[l.spell].name}`;
+  if (l) return l.kind === 'wand' ? `✦ A / E / USE — Take ${l.wand.name}` : l.kind === 'spellslot' ? `✦ A / E / USE — Add a spell slot to equipped ${player.wands[player.wandIndex].name}` : `✦ A / E / USE — Learn ${spellDisplayName(l.spell)}`;
   return null;
 }
 
@@ -896,8 +897,8 @@ function buyShopItem(entry) {
     case 'spell': {
       if (!player.ownedSpells.includes(item.spell)) player.ownedSpells.push(item.spell);
       const w = player.wands[player.wandIndex];
-      if (w.spells.length < w.slots && !w.spells.includes(item.spell)) w.spells.push(item.spell);
-      toast(`Learned ${SPELLS[item.spell].name}! Talk to Branna to tinker.`); break; }
+      if (w.spells.length < w.slots && !w.spells.some(e2 => spellBaseId(e2) === spellBaseId(item.spell))) w.spells.push(item.spell);
+      toast(`Learned ${spellDisplayName(item.spell)}! Slot it in your inventory (Tab) or talk to Branna.`); break; }
     case 'heal': player.hp = player.maxHp; toast('Fully rested at the shrine. ❤'); break;
   }
 }
@@ -916,7 +917,7 @@ on('btn-tinker-close', closeTinker);
 function renderTinker() {
   const info = $('tinker-info'), owned = $('owned-spells');
   const w = player.wands[tinker.wand];
-  info.innerHTML = `Wand ${tinker.wand + 1}: <b>${w.name}</b> — slots [${w.spells.map(sp => SPELLS[sp].name).join(' + ') || 'empty'}] (${w.spells.length}/${w.slots})<br>Click a slotted spell to remove it, an owned spell to slot it in.`;
+  info.innerHTML = `Wand ${tinker.wand + 1}: <b>${w.name}</b> — slots [${w.spells.map(sp => spellDisplayName(sp)).join(' + ') || 'empty'}] (${w.spells.length}/${w.slots})<br>Click a slotted spell to remove it, an owned spell to slot it in.`;
   const swapBtn = document.createElement('button');
   swapBtn.className = 'spell-chip'; swapBtn.textContent = `⇄ Tinker wand ${tinker.wand === 0 ? 2 : 1}`;
   swapBtn.onclick = () => { tinker.wand = 1 - tinker.wand; player.wandIndex = tinker.wand; renderTinker(); };
@@ -924,15 +925,18 @@ function renderTinker() {
   owned.innerHTML = '';
   for (const sid of player.ownedSpells) {
     const chip = document.createElement('button');
-    const equipped = w.spells.includes(sid);
-    chip.className = 'spell-chip' + (equipped ? ' equipped' : '');
-    chip.textContent = `${equipped ? '✓ ' : ''}${SPELLS[sid].name}${SPELLS[sid].kind === 'modifier' ? ' (mod)' : ''}`;
-    chip.title = SPELLS[sid].desc;
+    const baseId = spellBaseId(sid);
+    const exact = w.spells.includes(sid);
+    const byBase = w.spells.find(e2 => spellBaseId(e2) === baseId);
+    chip.className = 'spell-chip' + (exact ? ' equipped' : '');
+    chip.textContent = `${exact ? '✓ ' : ''}${spellDisplayName(sid)}${SPELLS[baseId].kind === 'modifier' ? ' (mod)' : ''}`;
+    chip.title = SPELLS[baseId].desc;
     chip.onclick = () => {
-      if (equipped) {
+      if (exact) {
         if (w.spells.length <= 1) { toast('A wand needs at least one spell.'); return; }
         w.spells = w.spells.filter(sp => sp !== sid);
-      } else {
+      } else if (byBase) { toast(`A different level of ${spellDisplayName(byBase)} is slotted — remove it first to swap levels.`); sfx.hit(); return; }
+      else {
         if (w.spells.length >= w.slots) { toast(`${w.name} has no free slots — remove a spell first.`); sfx.hit(); return; }
         w.spells.push(sid);
       }
@@ -1022,15 +1026,18 @@ function renderInventory() {
   const owned = $('inv-spells'); owned.innerHTML = '';
   for (const sid of p.ownedSpells) {
     const chip = document.createElement('button');
-    const equipped = active.spells.includes(sid);
-    chip.className = 'spell-chip' + (equipped ? ' equipped' : '');
-    chip.textContent = `${equipped ? '✓ ' : ''}${SPELLS[sid].name}${SPELLS[sid].kind === 'modifier' ? ' (mod)' : ''}`;
-    chip.title = SPELLS[sid].desc;
+    const baseId = spellBaseId(sid);
+    const exact = active.spells.includes(sid);
+    const byBase = active.spells.find(e2 => spellBaseId(e2) === baseId);
+    chip.className = 'spell-chip' + (exact ? ' equipped' : '');
+    chip.textContent = `${exact ? '✓ ' : ''}${spellDisplayName(sid)}${SPELLS[baseId].kind === 'modifier' ? ' (mod)' : ''}`;
+    chip.title = SPELLS[baseId].desc;
     chip.onclick = () => {
-      if (equipped) {
+      if (exact) {
         if (active.spells.length <= 1) { toast('A wand needs at least one spell.'); return; }
         active.spells = active.spells.filter(sp => sp !== sid);
-      } else {
+      } else if (byBase) { toast(`A different level of ${spellDisplayName(byBase)} is slotted — remove it first to swap levels.`); sfx.hit(); return; }
+      else {
         if (active.spells.length >= active.slots) { toast(`${active.name} has no free slots — remove a spell first.`); sfx.hit(); return; }
         active.spells.push(sid);
       }
@@ -1130,7 +1137,7 @@ function updateHUD() {
   $('depth-label').textContent = `Depth ${floor.depth}`;
   const w = player.wands[player.wandIndex];
   $('wand-info').innerHTML = player.wands.map((ww, i) =>
-    `<span class="${i === player.wandIndex ? '' : 'slot-off'}">${i === player.wandIndex ? '▸' : '·'} ${ww.name} <span style="color:${ww.color}">[${ww.spells.map(s => SPELLS[s].name).join(' + ')}]</span></span>`).join('<br>');
+    `<span class="${i === player.wandIndex ? '' : 'slot-off'}">${i === player.wandIndex ? '▸' : '·'} ${ww.name} <span style="color:${ww.color}">[${ww.spells.map(s => spellDisplayName(s)).join(' + ')}]</span></span>`).join('<br>');
   $('potion-info').textContent = `♥ heal ×${player.potionsHeal} · ⛨ ×${player.potionsShield} · ${ARMOR_TIERS[player.armorTier].name} · ${WEAPON_TIERS[player.weaponTier].name}`;
   const bb = $('boss-bar');
   if (bossAlive() && boss.awake) {
@@ -1387,7 +1394,7 @@ function drawItemIcon(it, cx, cy) {
     ctx.fillStyle = '#fff'; ctx.fillRect(-1, -2, 2, 9);
     if (it.kind === 'potion-shield') ctx.fillRect(-4, 1, 8, 2);
   } else if (it.kind === 'spell') {
-    const col = SPELLS[it.spell]?.color || '#c9a7ff';
+    const col = SPELLS[spellBaseId(it.spell)]?.color || '#c9a7ff';
     ctx.fillStyle = col; ctx.fillRect(-11, -13, 22, 26);
     ctx.fillStyle = '#f2e9d8'; ctx.fillRect(-8, -9, 16, 18);
     ctx.fillStyle = col; ctx.font = 'bold 13px serif'; ctx.textAlign = 'center'; ctx.fillText('✦', 0, 4); ctx.textAlign = 'left';
@@ -1432,7 +1439,7 @@ function drawPickups() {
       ctx.fillStyle = '#e8d9b0'; ctx.fillRect(l.x + 6, l.y + 8 + bob, 20, 22); ctx.fillStyle = '#8be9ff'; ctx.fillRect(l.x + 6, l.y + 8 + bob, 20, 5);
       ctx.fillStyle = '#6b5636'; ctx.fillRect(l.x + 9, l.y + 18 + bob, 14, 2); ctx.fillRect(l.x + 9, l.y + 23 + bob, 14, 2);
     }
-    screenTexts.push({ wx: l.x + 16, wy: l.y + 44 + bob, txt: l.kind === 'wand' ? l.wand.name : l.kind === 'spellslot' ? 'Spell Slot +1' : SPELLS[l.spell].name, size: 13, color: '#ffd166', bold: true });
+    screenTexts.push({ wx: l.x + 16, wy: l.y + 44 + bob, txt: l.kind === 'wand' ? l.wand.name : l.kind === 'spellslot' ? 'Spell Slot +1' : spellDisplayName(l.spell), size: 13, color: '#ffd166', bold: true });
   }
 }
 function drawEnemy(e) {

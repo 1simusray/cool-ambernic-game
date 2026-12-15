@@ -1,5 +1,5 @@
 // ── AMBERNIC world: seeded RNG, procedural downward floors, shop stock ────
-import { OFFENSE, MODIFIERS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth } from './data.js';
+import { OFFENSE, MODIFIERS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth, spellEntry, spellDisplayName } from './data.js';
 
 /** Deterministic RNG (mulberry32) so a seed always builds the same floor. */
 export function mulberry32(seed) {
@@ -205,8 +205,8 @@ export function makeShopStock(rng, depth, { armorTier = 0, weaponTier = 0 } = {}
   items.push({ id:'wand', kind:'wand', title:`${wand.name}`, desc:`${wand.rarity} wand · dmg×${wand.damageMul} · ${wand.castRate}/s`, price: price(70, 0.8 + wand.damageMul * 0.5), wand });
   items.push({ id:'potion-heal', kind:'potion-heal', title:'Heal Potion', desc:'Restore 45 HP (LT / R)', price: price(18) });
   items.push({ id:'potion-shield', kind:'potion-shield', title:'Aegis Draught', desc:'+40 shield (LT / R when healthy)', price: price(22) });
-  const spellId = pick(rng, [...OFFENSE, ...MODIFIERS]);
-  items.push({ id:'spell', kind:'spell', title:`Spell: ${spellId}`, desc:'Add to your collection; slot it into a wand below', price: price(30), spell: spellId });
+  const entry = spellEntry(rng, depth, pick(rng, [...OFFENSE, ...MODIFIERS]));
+  items.push({ id:'spell', kind:'spell', title:`Spell: ${spellDisplayName(entry)}`, desc:'Add to your collection; slot it into a wand below', price: price(30), spell: entry });
   items.push({ id:'heal', kind:'heal', title:'Rest at the Shrine', desc:'Restore all HP', price: price(15) });
   return items;
 }

@@ -6,13 +6,14 @@ export const SPELLS = {
   fireball: { id:'fireball', name:'Fireball',    kind:'offense',  damage:30, mana:14, cooldown:0.45, speed:460, gravity:260, radius:9,  color:'#ff7b3d', explosive:95, desc:'Explosive lobbed fireball. Mind your feet.' },
   frost:    { id:'frost',    name:'Frost Shard', kind:'offense',  damage:8,  mana:8,  cooldown:0.20, speed:600, gravity:0,   radius:5,  color:'#8be9ff', slow:0.45, slowTime:2, desc:'Chills monsters, slowing them.' },
   lightning:{ id:'lightning',name:'Arc Lightning',kind:'offense', damage:26, mana:16, cooldown:0.5,  speed:1050,gravity:0,   radius:6,  color:'#c9a7ff', chain:1, desc:'Fast arc that chains to a second foe.' },
+  dig:      { id:'dig',      name:'Digging Bolt',kind:'offense',  damage:8,  mana:10, cooldown:0.3,  speed:580, gravity:0,   radius:6,  color:'#e0aa6e', dig:10, desc:'Weak vs monsters; tears rock at ~75% of a classic Fireball blast.' },
   // modifiers — always apply while slotted in the wand
   scatter:  { id:'scatter',  name:'Scatter',     kind:'modifier', projectiles:2, damageMul:0.8, manaMul:1.5, desc:'+2 projectiles, wider spread, a bit weaker each.' },
   homing:   { id:'homing',   name:'Homing',      kind:'modifier', desc:'Projectiles bend slightly toward nearby monsters (weak).' },
   pierce:   { id:'pierce',   name:'Pierce',      kind:'modifier', desc:'Projectiles pass through monsters.' },
   heavy:    { id:'heavy',    name:'Heavy',       kind:'modifier', damageMul:1.8, manaMul:1.6, speedMul:0.8, desc:'Much heavier hits, slower shots.' },
 };
-export const OFFENSE = ['bolt','fireball','frost','lightning'];
+export const OFFENSE = ['bolt','fireball','frost','lightning','dig'];
 export const MODIFIERS = ['scatter','homing','pierce','heavy'];
 
 export const ARMOR_TIERS = [
@@ -97,10 +98,35 @@ export function makeBossWand(bossId, depth = 1) {
   return {
     name: t.name, bossPower: bossId,
     rarity: bossId === 'amberlord' ? 'Legendary' : 'Epic', color: t.color,
-    slots: t.spells.length, spells: [...t.spells],
+    slots: t.spells.length, spells: t.spells.map((id, i) => (i === 0 && depth >= 10 ? `${id}#${depth >= 18 ? 3 : 2}` : id)),
     damageMul: +(t.damageMul + Math.min(0.8, depth * 0.04)).toFixed(2),
     castRate: t.castRate, manaCost: t.manaCost, spread: t.spread, castIndex: 0,
   };
+}
+
+// ── Spell levels: found spells can be II/III — stronger versions. Rare on
+// shallow floors, increasingly common the deeper (and luckier) you go. ──
+export const SPELL_DMG_MUL = [1, 1.7, 2.6];
+export const SPELL_MANA_MUL = [1, 1.3, 1.7];
+export function spellBaseId(entry) { return String(entry).split('#')[0]; }
+export function spellLevel(entry) { return Math.max(1, Math.min(3, parseInt(String(entry).split('#')[1] || '1', 10) || 1)); }
+export function spellDisplayName(entry) {
+  const base = SPELLS[spellBaseId(entry)];
+  const name = base ? base.name : String(entry);
+  const lvl = spellLevel(entry);
+  return lvl > 1 ? `${name} ${['', '', 'II', 'III'][lvl]}` : name;
+}
+export function rollSpellLevel(rng, depth) {
+  const r3 = depth >= 4 ? Math.min(0.22, (depth - 3) * 0.015) : 0; // III: deep floors only, ramps up
+  const r2 = Math.min(0.45, 0.01 + depth * 0.02);                    // II: rare early → common later
+  const r = rng();
+  if (r < r3) return 3;
+  if (r < r3 + r2) return 2;
+  return 1;
+}
+export function spellEntry(rng, depth, id) {
+  const lvl = rollSpellLevel(rng, depth);
+  return lvl > 1 ? `${id}#${lvl}` : id;
 }
 
 /** Difficulty scaling for a depth (1-based). */
@@ -126,16 +152,12 @@ function shuffle(rng, arr) {
 export function makeWand(rng, depth = 1, power = null) {
   const p = power ?? Math.min(1, (depth - 1) * 0.12 + rng() * 0.45);
   const slots = Math.min(4, 2 + (rng() < 0.35 + p * 0.4 ? 1 : 0) + (rng() < p * 0.35 ? 1 : 0));
-  const spells = [pick(rng, OFFENSE)];
-  if (rng() < 0.45 + p * 0.3 && spells.length < slots) {
-    const other = OFFENSE.filter(s => s !== spells[0]);
-    spells.push(pick(rng, other));
-  }
-  for (const m of shuffle(rng, MODIFIERS)) {
-    if (spells.length >= slots) break;
-    if (rng() < 0.5) spells.push(m);
-  }
-  while (spells.length < slots) { const s = pick(rng, [...OFFENSE, ...MODIFIERS]); if (!spells.includes(s)) spells.push(s); }
+  const bases = new Set(); const spells = [];
+  const addBase = id => { if (bases.has(id) || spells.length >= slots) return; bases.add(id); spells.push(spellEntry(rng, depth, id)); };
+  addBase(pick(rng, OFFENSE));
+  if (rng() < 0.45 + p * 0.3) addBase(pick(rng, OFFENSE.filter(x => !bases.has(x))));
+  for (const m of shuffle(rng, MODIFIERS)) { if (spells.length >= slots) break; if (rng() < 0.5) addBase(m); }
+  while (spells.length < slots) addBase(pick(rng, [...OFFENSE, ...MODIFIERS]));
   const rarityRoll = rng() + p * 0.5;
   const rarity = rarityRoll > 1.25 ? 'Legendary' : rarityRoll > 1.0 ? 'Epic' : rarityRoll > 0.75 ? 'Rare' : rarityRoll > 0.5 ? 'Uncommon' : 'Common';
   return {
@@ -152,19 +174,22 @@ export function makeWand(rng, depth = 1, power = null) {
   };
 }
 
-/** Modifiers currently slotted in the wand, folded into cast stats. */
+/** Modifiers currently slotted in the wand, folded into cast stats.
+ * Spell entries may be leveled ("fireball#3"): offense stats scale by level,
+ * Scatter gains projectiles, Heavy hits harder, Homing steers stronger. */
 export function wandLoadout(wand) {
-  const mods = { projectiles:1, damageMul:wand.damageMul, manaMul:1, speedMul:1, homing:false, pierce:false, spread:wand.spread, offense:[] };
-  for (const id of wand.spells) {
-    const s = SPELLS[id]; if (!s) continue;
-    if (s.kind === 'offense') mods.offense.push(s);
-    else {
-      if (s.projectiles) mods.projectiles += s.projectiles;
-      if (s.damageMul) mods.damageMul *= s.damageMul;
-      if (s.manaMul) mods.manaMul *= s.manaMul;
-      if (s.speedMul) mods.speedMul *= s.speedMul;
-      if (id === 'homing') mods.homing = true;
-      if (id === 'pierce') mods.pierce = true;
+  const mods = { projectiles: 1, damageMul: wand.damageMul, manaMul: 1, speedMul: 1, homing: false, homingTurn: 0, pierce: false, spread: wand.spread, offense: [] };
+  for (const entry of wand.spells) {
+    const base = spellBaseId(entry), lvl = spellLevel(entry);
+    const s = SPELLS[base]; if (!s) continue;
+    if (s.kind === 'offense') {
+      mods.offense.push({ ...s, lvl, damage: s.damage * SPELL_DMG_MUL[lvl - 1], mana: s.mana * SPELL_MANA_MUL[lvl - 1] });
+    } else {
+      if (s.projectiles) mods.projectiles += s.projectiles + (lvl - 1);
+      if (s.damageMul) mods.damageMul *= base === 'heavy' ? s.damageMul + (lvl - 1) * 0.5 : s.damageMul;
+      if (s.manaMul) mods.manaMul *= s.manaMul * (1 + 0.15 * (lvl - 1));
+      if (base === 'homing') { mods.homing = true; mods.homingTurn += 2.3 * lvl; }
+      if (base === 'pierce') mods.pierce = true;
     }
   }
   if (mods.projectiles > 1) mods.spread += 7 * (mods.projectiles - 1);
@@ -173,6 +198,6 @@ export function wandLoadout(wand) {
 }
 
 export function describeWand(w) {
-  const names = w.spells.map(s => SPELLS[s]?.name ?? s).join(' + ');
+  const names = w.spells.map(s => spellDisplayName(s)).join(' + ');
   return `${w.rarity} · dmg×${w.damageMul} · ${w.castRate}/s · ${w.manaCost} mana · [${names}]`;
 }
