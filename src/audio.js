@@ -27,72 +27,125 @@ function noise(dur = 0.18, vol = 0.1) {
   const g = ctx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   s.connect(g).connect(ctx.destination); s.start(t);
 }
-// ── Generative soundtrack ────────────────────────────────────────────────
-// A slow, dark, endless loop — no audio files. A wandering A-minor
-// pentatonic pluck melody drifts over an Am–F–Dm–E pad progression with a
-// dotted-eighth cave echo, a heartbeat sub pulse, and the odd distant
-// bell. Depth and bosses thicken it: denser melody, extra pulse, and the
-// whole progression creeps down a semitone every 5 floors.
+// ── Generative soundtrack: HURDY-GURDY ───────────────────────────────────
+// (Hurdy-gurdy, cranked hard.) No audio files — the instrument is faked
+// with oscillators: detuned sawtooth drone strings bowed by the wheel
+// (root/fifth/octave, gain pumping on every crank beat), a buzzing
+// trompette bridge that rattles on syncopated coup-de-poignet accents, a
+// frame-drum thump, shaker ticks, and a nasal chanterelle melody (paired
+// detuned saws, pitch scoop + vibrato) driving over Am–F–Dm–E. Depth and
+// bosses crank it faster and denser, and every 5 floors the whole
+// progression creeps down a semitone.
 let musicGain = null, echoSend = null, musicTimer = null;
-let nextStep = 0, stepIdx = 0, melodyIdx = 4, moodDepth = 1, bossMood = false;
-const BPM = 76, STEP = 60 / BPM / 2, BAR = STEP * 8;
+let nextStep = 0, stepIdx = 0, melodyIdx = 7, moodDepth = 1, bossMood = false;
 const CHORDS = [110, 87.31, 73.42, 82.41]; // Am – F – Dm – E (Hz)
-const SCALE = [0, 3, 5, 7, 10];            // A minor pentatonic (semitones)
+const SCALE = [0, 2, 3, 5, 7, 8, 10];      // A natural minor degrees (semitones)
+function bpmNow() { return bossMood ? 114 : moodDepth >= 5 ? 106 : 98; }
+function stepDur() { return 60 / bpmNow() / 2; } // eighth notes
 export function setMusicDepth(depth, boss = false) { moodDepth = Math.max(1, depth || 1); bossMood = !!boss; }
 function ensureMusicBus() {
   if (musicGain || !ctx) return;
-  musicGain = ctx.createGain(); musicGain.gain.value = muted ? 0 : 0.85; musicGain.connect(ctx.destination);
-  const delay = ctx.createDelay(1); delay.delayTime.value = STEP * 0.75;
-  const fb = ctx.createGain(); fb.gain.value = 0.34;
-  const wet = ctx.createGain(); wet.gain.value = 0.3;
+  musicGain = ctx.createGain(); musicGain.gain.value = muted ? 0 : 0.85;
+  const delay = ctx.createDelay(1); delay.delayTime.value = stepDur() * 0.75;
+  const fb = ctx.createGain(); fb.gain.value = 0.28;
+  const wet = ctx.createGain(); wet.gain.value = 0.16;
+  const comp = ctx.createDynamicsCompressor(); // glue the buzz/drums, no clipping
+  comp.threshold.value = -16; comp.ratio.value = 5;
+  musicGain.connect(comp).connect(ctx.destination);
   echoSend = ctx.createGain();
   echoSend.connect(delay); delay.connect(fb).connect(delay); delay.connect(wet).connect(musicGain);
 }
-function mTone(freq, t, dur, type, vol, { echo = false, cutoff = 0 } = {}) {
-  const o = ctx.createOscillator(), g = ctx.createGain();
-  o.type = type; o.frequency.value = freq;
-  let node = o;
-  if (cutoff) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cutoff; o.connect(f); node = f; }
+function mNoise(t, dur, vol, cutoff = 3000, type = 'highpass') {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const s = ctx.createBufferSource(); s.buffer = buf;
+  const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = cutoff;
+  const g = ctx.createGain();
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  node.connect(g).connect(musicGain);
-  if (echo) g.connect(echoSend);
-  o.start(t); o.stop(t + dur + 0.05);
+  s.connect(f).connect(g).connect(musicGain); s.start(t);
 }
-function mPad(root, t, vol) {
-  for (const [mult, det] of [[2, -5], [2, 4], [3, 0]]) {
-    const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
-    o.type = 'sawtooth'; o.frequency.value = root * mult; o.detune.value = det;
-    f.type = 'lowpass'; f.frequency.value = 420;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 1.1);
-    g.gain.setValueAtTime(vol, t + BAR - 0.9);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + BAR + 0.4);
-    o.connect(f).connect(g).connect(musicGain);
-    o.start(t); o.stop(t + BAR + 0.5);
+// Wheel-bowed drone strings: root/fifth/octave/trompette, detuned pairs,
+// gain pumping with the crank on every beat.
+function hgDrone(root, t, dur) {
+  for (const [mult, vol] of [[1, 0.05], [1.5, 0.03], [2, 0.022], [3, 0.009]]) {
+    for (const det of [-4, 4]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+      o.type = 'sawtooth'; o.frequency.value = root * mult; o.detune.value = det;
+      f.type = 'lowpass'; f.frequency.value = 1050;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.07);
+      for (let b = 1; b < 4; b++) { const bt = t + dur * b / 4; g.gain.setTargetAtTime(vol * 1.3, bt, 0.03); g.gain.setTargetAtTime(vol * 0.75, bt + dur / 8, 0.05); }
+      g.gain.setTargetAtTime(0.0001, t + dur - 0.06, 0.04);
+      o.connect(f).connect(g).connect(musicGain);
+      o.start(t); o.stop(t + dur + 0.15);
+    }
   }
 }
-function scheduleStep(s, t) {
+// Chanterelle melody string: paired detuned saws, pitch scoop into the note,
+// vibrato creeping in. Angry and nasal through a 1700 Hz lowpass.
+function hgChanter(freq, t, dur) {
+  for (const det of [-5, 5]) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+    o.type = 'sawtooth'; o.detune.value = det;
+    o.frequency.setValueAtTime(freq * 0.96, t);
+    o.frequency.exponentialRampToValueAtTime(freq, t + 0.06);
+    const lfo = ctx.createOscillator(), lg = ctx.createGain();
+    lfo.type = 'sine'; lfo.frequency.value = 5.6; lg.gain.value = freq * 0.005;
+    lfo.connect(lg).connect(o.frequency); lfo.start(t + 0.08); lfo.stop(t + dur);
+    f.type = 'lowpass'; f.frequency.value = 1700;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.045, t + 0.025);
+    g.gain.setTargetAtTime(0.0001, t + dur - 0.05, 0.02);
+    o.connect(f).connect(g).connect(musicGain); g.connect(echoSend);
+    o.start(t); o.stop(t + dur + 0.1);
+  }
+}
+// Trompette: the buzzing bridge. A wrist-jerk makes it rattle — rapid gain
+// pulses on detuned saws plus a skin of noise.
+function hgBuzz(root, t, vol = 0.085) {
+  const dur = 0.22;
+  for (const det of [-6, 6]) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.value = root * 3; o.detune.value = det;
+    f.type = 'bandpass'; f.frequency.value = 850; f.Q.value = 0.8;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    for (let i = 1; i <= 5; i++) g.gain.setTargetAtTime(i % 2 ? vol * 0.22 : vol, t + dur * i / 6, 0.008);
+    g.gain.setTargetAtTime(0.0001, t + dur - 0.03, 0.015);
+    o.connect(f).connect(g).connect(musicGain);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+  mNoise(t, 0.16, vol * 0.5, 2400, 'bandpass');
+}
+// Frame-drum thump carrying the crank.
+function hgDrum(t, vol) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.11);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+  o.connect(g).connect(musicGain); o.start(t); o.stop(t + 0.2);
+  mNoise(t, 0.05, vol * 0.35, 1800, 'highpass');
+}
+function scheduleStep(s, t, d) {
   if (muted) return;
   const shift = -Math.min(4, Math.floor((moodDepth - 1) / 5)); // creep down per 5 floors
   const root = CHORDS[Math.floor(s / 8) % 4] * Math.pow(2, shift / 12);
   const barPos = s % 8;
-  if (barPos === 0) mPad(root, t, bossMood ? 0.032 : 0.024);
-  if (barPos === 0 || barPos === 4 || (bossMood && barPos % 2 === 0) || (moodDepth >= 5 && barPos === 6))
-    mTone(root / 2, t, 0.3, 'sine', bossMood ? 0.11 : 0.08); // heartbeat pulse
-  const density = bossMood ? 0.62 : moodDepth >= 5 ? 0.5 : 0.38;
+  if (barPos === 0) hgDrone(root, t, d * 8);
+  if (barPos === 0 || barPos === 4) hgDrum(t, bossMood ? 0.2 : 0.16);
+  else if (bossMood && barPos % 2 === 0) hgDrum(t, 0.12);
+  const buzzSteps = bossMood ? [0, 2, 3, 4, 6, 7] : [0, 3, 4, 6]; // crank rhythm
+  if (buzzSteps.includes(barPos)) hgBuzz(root, t, bossMood ? 0.11 : 0.085);
+  if (barPos % 2 === 1) mNoise(t, 0.035, 0.012, 4200, 'highpass'); // shaker offbeats
+  const density = bossMood ? 0.85 : moodDepth >= 5 ? 0.78 : 0.7;
   if (Math.random() < density) {
     let move = [-2, -1, -1, 0, 1, 1, 2][Math.floor(Math.random() * 7)];
-    if (melodyIdx <= 0) move = Math.abs(move); else if (melodyIdx >= 9) move = -Math.abs(move);
-    melodyIdx = Math.max(0, Math.min(9, melodyIdx + move));
-    const semi = SCALE[melodyIdx % 5] + 12 * Math.floor(melodyIdx / 5);
+    if (melodyIdx <= 0) move = Math.abs(move); else if (melodyIdx >= 13) move = -Math.abs(move);
+    melodyIdx = Math.max(0, Math.min(13, melodyIdx + move));
+    const semi = SCALE[melodyIdx % 7] + 12 * Math.floor(melodyIdx / 7);
     const freq = root * 4 * Math.pow(2, semi / 12);
-    mTone(freq, t, 0.42, 'triangle', 0.08, { echo: true, cutoff: 2400 });
-    mTone(freq * 2, t, 0.16, 'sine', 0.018, { echo: true });
-  }
-  if ((barPos === 0 || barPos === 4) && Math.random() < 0.09) { // distant bell
-    const bell = root * 8 * Math.pow(2, SCALE[Math.floor(Math.random() * 5)] / 12);
-    mTone(bell, t, 1.9, 'sine', 0.04, { echo: true });
-    mTone(bell * 2.4, t, 0.7, 'sine', 0.012, { echo: true });
+    hgChanter(freq, t, d * (Math.random() < 0.18 ? 2 : 1.05));
   }
 }
 function startMusic() {
@@ -102,7 +155,7 @@ function startMusic() {
   musicTimer = setInterval(() => {
     if (!ctx) return;
     if (nextStep < ctx.currentTime - 0.1) nextStep = ctx.currentTime + 0.05; // tab was hidden: skip the backlog
-    while (nextStep < ctx.currentTime + 0.35) { scheduleStep(stepIdx, nextStep); stepIdx++; nextStep += STEP; }
+    while (nextStep < ctx.currentTime + 0.35) { const d = stepDur(); scheduleStep(stepIdx, nextStep, d); stepIdx++; nextStep += d; }
   }, 90);
 }
 
