@@ -58,10 +58,22 @@ jobs:
           fi
           # Ask 1simusray/1simusray.github.io to run its "deploy" workflow.
           # That workflow checks out this repo at its latest main and rebuilds.
-          curl -fsSL -X POST \
+          # Deliberately NOT curl -f: we want GitHub's error body printed
+          # (it never contains the token) so a rejected token is diagnosable
+          # from the log: 401 = bad/expired token, 403 = not enough
+          # permission, 404 = token not granted access to that repo.
+          response=$(mktemp)
+          status=$(curl -sS -o "$response" -w '%{http_code}' -X POST \
             -H "Authorization: Bearer $PAGES_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/repos/1simusray/1simusray.github.io/dispatches \
-            -d "{\"event_type\":\"ambernic-updated\",\"client_payload\":{\"sha\":\"$GITHUB_SHA\"}}"
-          echo "Told 1simusray.github.io to rebuild ✓"
+            -d "{\"event_type\":\"ambernic-updated\",\"client_payload\":{\"sha\":\"$GITHUB_SHA\"}}")
+          echo "GitHub replied HTTP $status"
+          cat "$response"; echo
+          if [ "$status" = "204" ]; then
+            echo "Told 1simusray.github.io to rebuild ✓"
+          else
+            echo "::error title=Pages deploy dispatch rejected::HTTP $status — check the PAGES_DISPATCH_TOKEN secret: it must be a valid, unexpired token granted access to 1simusray/1simusray.github.io with Actions: Read and write (see that repo's README)."
+            exit 1
+          fi
