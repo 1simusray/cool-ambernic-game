@@ -13,7 +13,7 @@ your best depth is saved.
 **Browser:** serve the folder and open it:
 
 ```bash
-npm start          # python3 -m http.server 8000
+npm start          # tiny no-cache static server on :8000 (scripts/serve.mjs)
 # → http://localhost:8000
 ```
 

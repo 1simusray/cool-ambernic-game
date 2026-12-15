@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "python3 -m http.server 8000",
+    "start": "node scripts/serve.mjs",
     "test": "node --test tests/logic.test.mjs",
     "check": "node --check src/main.js && node --check src/data.js && node --check src/world.js && node --check src/audio.js",
     "build:web": "node scripts/build-web.mjs"

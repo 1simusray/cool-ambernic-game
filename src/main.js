@@ -8,6 +8,7 @@ import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt } f
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
 const $ = id => document.getElementById(id);
+function on(id, fn) { const el = $(id); if (el) el.onclick = fn; }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
@@ -170,7 +171,7 @@ document.querySelectorAll('#touch button').forEach(btn => {
   btn.addEventListener('pointerleave', off);
 });
 if (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window) document.body.classList.add('touch');
-$('btn-touch').onclick = () => { document.body.classList.toggle('touch'); toast(document.body.classList.contains('touch') ? 'Touch controls on' : 'Touch controls off'); };
+on('btn-touch', () => { document.body.classList.toggle('touch'); toast(document.body.classList.contains('touch') ? 'Touch controls on' : 'Touch controls off'); });
 
 // ── Physics helpers ─────────────────────────────────────────────────────────
 function moveAndCollide(e, dt) {
@@ -654,7 +655,7 @@ function closeTinker() {
   $('shop-screen').classList.add('hidden');
   tinker = null; state = 'play'; sfx.swap();
 }
-$('btn-tinker-close').onclick = closeTinker;
+on('btn-tinker-close', closeTinker);
 function renderTinker() {
   const info = $('tinker-info'), owned = $('owned-spells');
   const w = player.wands[tinker.wand];
@@ -718,14 +719,14 @@ function die() {
   setTimeout(() => { if (state === 'dead') $('death-screen').classList.remove('hidden'); }, 700);
   $('hud').classList.add('hidden');
 }
-$('btn-start').onclick = startRun;
-$('btn-retry').onclick = startRun;
-$('btn-pause').onclick = () => state === 'pause' ? pauseGame(false) : pauseGame(true);
-$('btn-resume').onclick = () => pauseGame(false);
-$('btn-quit').onclick = () => { $('pause-screen').classList.add('hidden'); $('hud').classList.add('hidden'); $('title-screen').classList.remove('hidden'); state = 'title'; player = freshPlayer(); runStats = newRunStats(); loadFloor(1); showBest(); };
+on('btn-start', startRun);
+on('btn-retry', startRun);
+on('btn-pause', () => state === 'pause' ? pauseGame(false) : pauseGame(true));
+on('btn-resume', () => pauseGame(false));
+on('btn-quit', () => { $('pause-screen').classList.add('hidden'); $('hud').classList.add('hidden'); $('title-screen').classList.remove('hidden'); state = 'title'; player = freshPlayer(); runStats = newRunStats(); loadFloor(1); showBest(); });
 let muted = false;
 function toggleMute() { muted = !muted; setMuted(muted); $('btn-mute').textContent = muted ? '✕' : '♪'; }
-$('btn-mute').onclick = toggleMute;
+on('btn-mute', toggleMute);
 function showBest() {
   let best = 0; try { best = +(localStorage.getItem('ambernicBest') || 0); } catch {}
   $('best-line').textContent = best > 0 ? `🏆 Deepest descent so far: Depth ${best}` : '';
