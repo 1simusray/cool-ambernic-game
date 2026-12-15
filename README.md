@@ -112,7 +112,7 @@ npm test
 
 Every push to `main` runs `.github/workflows/build.yml`: it syntax-checks,
 tests, builds `dist/`, keeps it as a workflow artifact, then sends a
-`repository_dispatch` event to
+`workflow_dispatch` call to
 [`1simusray/1simusray.github.io`](https://github.com/1simusray/1simusray.github.io),
 whose workflow rebuilds the live site pulling this repo's latest `main`.
 Result: <https://1simusray.github.io/ambernic/>
