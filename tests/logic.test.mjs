@@ -195,4 +195,6 @@ test('hopper imps exist and barrels are placed in the world', () => {
   }
   assert.ok(hoppers > 3, `expected some hoppers, got ${hoppers}`);
   assert.ok(barrels > 5, `expected some barrels, got ${barrels}`);
+  const acidBarrels = Array.from({ length: 12 }, (_, i) => createFloor(2, (i + 1) * 77)).reduce((n, f) => n + f.barrels.filter(b => b.acid).length, 0);
+  assert.ok(acidBarrels > 2, `expected some acid barrels, got ${acidBarrels}`);
 });

@@ -70,7 +70,10 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
 2. **Fight** — Crawlers patrol & hop at you, Gloom Bats dive, Spitter Maws
    shoot, and Crackle Imps bounce relentlessly toward you. Powder barrels
    explode on contact (spell, blade, body, hard fall) carving ~3× a classic
-   Fireball's worth of rock — and they chain. Elites (👑) are worth triple amber.
+   Fireball's worth of rock — and they chain. Green acid barrels
+   rupture into pools of acid that flow downhill and burn anything standing
+   in them. Ordinary monsters explode when they die, hurting you and their
+   friends — dash through the blast (i-frames) or kill from range. Elites (👑) are worth triple amber.
 3. **Loot wands** — every wand has damage ×, cast rate, mana cost, spread and
    2–4 spell slots. Found spells can be **level II/III** — stronger versions
    (more damage, heartier modifiers) that get more common the deeper you go. Spells: Ember Bolt, Fireball (explosive!), Frost Shard, Digging Bolt (weak vs monsters, tears rock at ~75% of a classic Fireball blast)

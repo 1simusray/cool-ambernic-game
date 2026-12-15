@@ -104,9 +104,9 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
   // Powder barrels: volatile defence on some ridges (and sometimes the boss floor, boss-side clear)
   const barrels = [];
   for (const rp of chain.slice(1, -1)) {
-    if (rng() < 0.38) { const bx = rp.x + rand(rng, 40, Math.max(41, rp.w - 70)); barrels.push(add(bx, surfaceYAt(rp, bx + 13) - 34, 26, 34, 'barrel')); }
+    if (rng() < 0.38) { const bx = rp.x + rand(rng, 40, Math.max(41, rp.w - 70)); const r = add(bx, surfaceYAt(rp, bx + 13) - 34, 26, 34, 'barrel'); if (rng() < 0.42) r.acid = true; barrels.push(r); }
   }
-  if (rng() < 0.7) { const bx = rand(rng, 700, 880); barrels.push(add(bx, bottom.y - 34, 26, 34, 'barrel')); }
+  if (rng() < 0.7) { const bx = rand(rng, 700, 880); const r = add(bx, bottom.y - 34, 26, 34, 'barrel'); if (rng() < 0.3) r.acid = true; barrels.push(r); }
 
   // Torches mounted on the wall faces.
   const torches = [];

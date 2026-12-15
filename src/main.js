@@ -92,8 +92,8 @@ function loadFloor(depth, shopFloor = false) {
   projectiles = []; particles = []; texts = [];
   pickups = floor.chests.map(c => ({ ...c, kind:'chest' })); // chests live in pickups list too? no — kept separate below
   pickups = [];
-  if (shopFloor) { lavaGrid = null; lavaSet.clear(); } else initLava();
-  barrels = (floor.barrels || []).map(r => ({ x: r.x, y: r.y, w: r.w, h: r.h, vx: 0, vy: 0, rect: r, fuse: -1, t: Math.random() * 10, dead: false }));
+  if (shopFloor) { lavaGrid = null; acidGrid = null; lavaSet.clear(); acidSet.clear(); } else initLiquids();
+  barrels = (floor.barrels || []).map(r => ({ x: r.x, y: r.y, w: r.w, h: r.h, vx: 0, vy: 0, rect: r, acid: !!r.acid, fuse: -1, t: Math.random() * 10, dead: false }));
   player.x = floor.spawn.x; player.y = floor.spawn.y; player.vx = 0; player.vy = 0; player.facing = 1;
   cam.x = clamp(player.x - viewW() / 2, 0, Math.max(0, floor.width - viewW()));
   cam.y = clamp(player.y - viewH() / 2, 0, Math.max(0, floor.height - viewH()));
@@ -355,6 +355,21 @@ function wakeBoss(e) {
   burst(e.x + e.w / 2, e.y + e.h / 2, 30, e.color, 320, .7, 4);
 }
 function bossAlive() { return !!(boss && boss.hp > 0); }
+function explodeCorpse(e) {
+  if (e.kind === 'boss') return;
+  const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+  const R = e.elite ? 74 : 58;
+  burst(cx, cy, 16, '#ff9a3d', 280, .5, 3.5); burst(cx, cy, 10, e.color, 220, .45, 3);
+  particles.push({ ring: true, x: cx, y: cy, r: R * 0.7, life: .28, max: .28, vx: 0, vy: 0, grav: 0, color: '#ffb84d', size: 2 });
+  shake = Math.max(shake, 3); sfx.fire();
+  const pd = Math.hypot((player.x + 13) - cx, (player.y + 19) - cy);
+  if (pd < R + 14) damagePlayer((e.elite ? 16 : 10) * Math.max(0.3, 1 - pd / (R + 30)) + 3, cx);
+  for (const o of enemies) {
+    if (o === e || o.hp <= 0) continue;
+    const d = Math.hypot((o.x + o.w / 2) - cx, (o.y + o.h / 2) - cy);
+    if (d < R + o.w / 2) damageEnemy(o, 24 * Math.max(0.3, 1 - d / (R + o.w)), ((o.x + o.w / 2) - cx) * 2.2);
+  }
+}
 function killEnemy(e) {
   runStats.kills++;
   if (e.kind === 'boss') {
@@ -378,6 +393,7 @@ function killEnemy(e) {
     }
     return;
   }
+  explodeCorpse(e);
   burst(e.x + e.w/2, e.y + e.h/2, 22, e.color, 320, 0.7, 4);
   shake = Math.max(shake, e.elite ? 6 : 2);
   const n = Math.round(rr(Math.random, e.amber[0], e.amber[1]) * (e.elite ? 3 : 1));
@@ -739,10 +755,11 @@ function currentPrompt() {
   return null;
 }
 
-// ── Lava: a little cellular liquid. Pools hold still while their rock
-// supports them; dig the support away and the lava falls and spreads. ──
+// ── Liquids: lava and acid share a little cellular flow sim. Pools hold
+// still while their rock supports them; dig the support away and they fall,
+// run downhill and re-pool below. ──
 const CELL = 12;
-let lavaGrid = null, solidGrid = null, lavaSet = new Set(), lavaCols = 0, lavaRows = 0, solidDirty = true, lavaAcc = 0;
+let lavaGrid = null, acidGrid = null, solidGrid = null, lavaSet = new Set(), acidSet = new Set(), lavaCols = 0, lavaRows = 0, solidDirty = true, lavaAcc = 0;
 function buildSolidGrid() {
   solidGrid = new Uint8Array(lavaCols * lavaRows);
   for (const p of floor.platforms) {
@@ -755,76 +772,97 @@ function buildSolidGrid() {
   }
   solidDirty = false;
 }
-function setLava(tx, ty, on) {
+function setCell(grid, set, tx, ty, on) {
   if (tx < 0 || tx >= lavaCols || ty < 0 || ty >= lavaRows) return;
   const idx = ty * lavaCols + tx;
-  lavaGrid[idx] = on ? 1 : 0;
-  if (on) lavaSet.add(idx); else lavaSet.delete(idx);
+  grid[idx] = on ? 1 : 0;
+  if (on) set.add(idx); else set.delete(idx);
 }
-const lavaAt = (tx, ty) => !!lavaGrid && tx >= 0 && tx < lavaCols && ty >= 0 && ty < lavaRows && lavaGrid[ty * lavaCols + tx] === 1;
+const cellAt = (grid, tx, ty) => !!grid && tx >= 0 && tx < lavaCols && ty >= 0 && ty < lavaRows && grid[ty * lavaCols + tx] === 1;
+const lavaAt = (tx, ty) => cellAt(lavaGrid, tx, ty);
+const acidAt = (tx, ty) => cellAt(acidGrid, tx, ty);
 const solidAt = (tx, ty) => ty < 0 || tx < 0 || tx >= lavaCols || ty >= lavaRows || solidGrid[ty * lavaCols + tx] === 1;
-const cellFree = (tx, ty) => !solidAt(tx, ty) && !lavaAt(tx, ty);
-function initLava() {
+const cellFree = (tx, ty) => !solidAt(tx, ty) && !lavaAt(tx, ty) && !acidAt(tx, ty);
+function supportRow(tx, ty) { // first solid row at/below ty+1 in this column (for downhill checks)
+  for (let r = ty + 1; r < Math.min(lavaRows, ty + 80); r++) if (solidAt(tx, r)) return r;
+  return lavaRows;
+}
+function initLiquids() {
   lavaCols = Math.ceil(floor.width / CELL); lavaRows = Math.ceil(floor.height / CELL);
-  lavaGrid = new Uint8Array(lavaCols * lavaRows); lavaSet = new Set(); lavaAcc = 0;
+  lavaGrid = new Uint8Array(lavaCols * lavaRows); acidGrid = new Uint8Array(lavaCols * lavaRows);
+  lavaSet = new Set(); acidSet = new Set(); lavaAcc = 0;
   solidDirty = true; buildSolidGrid();
   for (const pool of floor.lava || []) {
     const x0 = Math.floor(pool.x / CELL), x1 = Math.floor((pool.x + pool.w - 1) / CELL);
     const y0 = Math.floor(pool.y / CELL), y1 = Math.floor((pool.y + pool.h - 1) / CELL);
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
       const cx = tx * CELL + CELL / 2, cy = ty * CELL + CELL / 2;
-      if (cx >= pool.x && cx < pool.x + pool.w && cy >= pool.y && cy < pool.y + pool.h) setLava(tx, ty, true);
+      if (cx >= pool.x && cx < pool.x + pool.w && cy >= pool.y && cy < pool.y + pool.h) setCell(lavaGrid, lavaSet, tx, ty, true);
     }
   }
 }
-function supportRow(tx, ty) { // first solid row at/below ty+1 in this column (for downhill checks)
-  for (let r = ty + 1; r < Math.min(lavaRows, ty + 80); r++) if (solidAt(tx, r)) return r;
-  return lavaRows;
-}
-function stepLava() {
-  const order = [...lavaSet].sort((a, b) => ((b / lavaCols) | 0) - ((a / lavaCols) | 0)); // lower cells first
+function stepLiquid(grid, set) {
+  const order = [...set].sort((a, b) => ((b / lavaCols) | 0) - ((a / lavaCols) | 0)); // lower cells first
   for (const idx of order) {
-    if (!lavaGrid[idx]) continue;
+    if (!grid[idx]) continue;
     const tx = idx % lavaCols, ty = (idx / lavaCols) | 0;
-    if (cellFree(tx, ty + 1)) { setLava(tx, ty, false); setLava(tx, ty + 1, true); continue; }
+    if (cellFree(tx, ty + 1)) { setCell(grid, set, tx, ty, false); setCell(grid, set, tx, ty + 1, true); continue; }
     const dir0 = Math.random() < 0.5 ? 1 : -1;
     let moved = false;
     for (const d of [dir0, -dir0]) {
-      if (cellFree(tx + d, ty + 1) && cellFree(tx + d, ty)) { setLava(tx, ty, false); setLava(tx + d, ty + 1, true); moved = true; break; }
+      if (cellFree(tx + d, ty + 1) && cellFree(tx + d, ty)) { setCell(grid, set, tx, ty, false); setCell(grid, set, tx + d, ty + 1, true); moved = true; break; }
     }
     if (moved) continue;
-    for (const d of [dir0, -dir0]) { // sideways dispersion: over an edge, levelling over lava, or downhill along a slope
+    for (const d of [dir0, -dir0]) { // sideways dispersion: over an edge, levelling over own liquid, or downhill along a slope
       for (const st of [3, 2, 1]) {
         const nx = tx + d * st;
         if (!cellFree(nx, ty)) continue;
-        if (cellFree(nx, ty + 1) || lavaAt(nx, ty + 1) || supportRow(nx, ty) > supportRow(tx, ty)) { setLava(tx, ty, false); setLava(nx, ty, true); moved = true; break; }
+        if (cellFree(nx, ty + 1) || cellAt(grid, nx, ty + 1) || supportRow(nx, ty) > supportRow(tx, ty)) { setCell(grid, set, tx, ty, false); setCell(grid, set, nx, ty, true); moved = true; break; }
       }
       if (moved) break;
     }
   }
 }
-function updateLava(dt) {
+function updateLiquids(dt) {
   if (!lavaGrid) return;
   if (solidDirty) buildSolidGrid();
   lavaAcc += dt;
-  while (lavaAcc >= 0.025) { lavaAcc -= 0.025; if (lavaSet.size) stepLava(); }
+  while (lavaAcc >= 0.025) { lavaAcc -= 0.025; if (lavaSet.size) stepLiquid(lavaGrid, lavaSet); if (acidSet.size) stepLiquid(acidGrid, acidSet); }
 }
-function playerInLava() {
-  if (!lavaGrid) return false;
-  const pts = [[player.x + 3, player.y + player.h + 2], [player.x + player.w / 2, player.y + player.h + 2], [player.x + player.w - 3, player.y + player.h + 2], [player.x + player.w / 2, player.y + player.h - 4]];
-  return pts.some(([x, y]) => lavaAt(Math.floor(x / CELL), Math.floor(y / CELL)));
+function entityInLiquid(e, grid) {
+  if (!grid) return false;
+  const pts = [[e.x + 3, e.y + e.h + 2], [e.x + e.w / 2, e.y + e.h + 2], [e.x + e.w - 3, e.y + e.h + 2], [e.x + e.w / 2, e.y + e.h - 4]];
+  return pts.some(([x, y]) => cellAt(grid, Math.floor(x / CELL), Math.floor(y / CELL)));
 }
-function drawLava() {
-  if (!lavaGrid) return;
-  for (const idx of lavaSet) {
+function applyAcidToMonsters(dt) {
+  if (!acidGrid) return;
+  for (const e of enemies) {
+    if (e.hp <= 0) continue;
+    if (entityInLiquid(e, acidGrid)) {
+      e.acidTick = (e.acidTick || 0) + dt;
+      if (e.acidTick >= 0.25) {
+        e.acidTick = 0;
+        damageEnemy(e, 5, 0);
+        burst(e.x + e.w / 2, e.y + e.h - 2, 3, '#7ee08a', 90, .3, 2);
+      }
+    } else e.acidTick = 0;
+  }
+}
+function drawLiquid(grid, set, surfCol, deepCol, hiCol) {
+  if (!grid) return;
+  for (const idx of set) {
     const tx = idx % lavaCols, ty = (idx / lavaCols) | 0;
     const x = tx * CELL, y = ty * CELL;
     if (x + CELL < cam.x - 20 || x > cam.x + viewW() + 20 || y + CELL < cam.y - 20 || y > cam.y + viewH() + 20) continue;
-    const surf = !lavaAt(tx, ty - 1);
-    ctx.fillStyle = surf ? '#ff8a2e' : '#d94f16';
+    const surf = !cellAt(grid, tx, ty - 1);
+    ctx.fillStyle = surf ? surfCol : deepCol;
     ctx.fillRect(x, y, CELL, CELL);
-    if (surf) { ctx.fillStyle = '#ffd166'; ctx.fillRect(x, y, CELL, 4); }
+    if (surf) { ctx.fillStyle = hiCol; ctx.fillRect(x, y, CELL, 4); }
   }
+}
+function drawLiquids() {
+  drawLiquid(lavaGrid, lavaSet, '#ff8a2e', '#d94f16', '#ffd166');
+  drawLiquid(acidGrid, acidSet, '#7ee08a', '#3fae4a', '#d8ffb0');
 }
 
 // ── Powder barrels: explode on contact (spell, blade, body, or a hard fall).
@@ -867,7 +905,7 @@ function updateBarrels(dt) {
     if (b.fuse >= 0) {
       b.fuse -= dt;
       if (Math.random() < dt * 40) particles.push({ x: b.x + b.w / 2, y: b.y - 2, vx: rr(Math.random, -60, 60), vy: rr(Math.random, -150, -40), life: .3, max: .3, color: '#ffb84d', size: 2, grav: 200 });
-      if (b.fuse <= 0) explodeBarrel(b);
+      if (b.fuse <= 0) { if (b.acid) burstAcid(b); else explodeBarrel(b); }
     }
   }
   if (barrels.some(b => b.dead)) {
@@ -876,15 +914,32 @@ function updateBarrels(dt) {
     solidDirty = true;
   }
 }
+function burstAcid(b) { // acid barrel ruptures: spews liquid that pools and flows downhill
+  const x = b.x + b.w / 2, y = b.y + b.h / 2;
+  b.dead = true; b.rect.dead = true;
+  burst(x, y, 22, '#7ee08a', 260, .6, 3.5); burst(x, y, 10, '#3fae4a', 180, .5, 3);
+  shake = Math.max(shake, 3); sfx.fire();
+  if (!acidGrid) return;
+  if (solidGrid) { // clear the barrel's own cells so the acid can occupy them
+    const bx0 = Math.floor(b.x / CELL), bx1 = Math.floor((b.x + b.w - 1) / CELL), by0 = Math.floor(b.y / CELL), by1 = Math.floor((b.y + b.h - 1) / CELL);
+    for (let ty = by0; ty <= by1; ty++) for (let tx = bx0; tx <= bx1; tx++) if (tx >= 0 && tx < lavaCols && ty >= 0 && ty < lavaRows) solidGrid[ty * lavaCols + tx] = 0;
+  }
+  const x0 = Math.floor((x - 24) / CELL), x1 = Math.floor((x + 24) / CELL), y0 = Math.floor((y - 18) / CELL), y1 = Math.floor((y + 18) / CELL);
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    const cx = tx * CELL + CELL / 2, cy = ty * CELL + CELL / 2;
+    if (Math.hypot(cx - x, cy - y) < 24 && !solidAt(tx, ty)) setCell(acidGrid, acidSet, tx, ty, true);
+  }
+}
 function drawBarrels() {
   for (const b of barrels) {
     if (b.dead || b.x + b.w < cam.x - 30 || b.x > cam.x + viewW() + 30) continue;
     const lit = b.fuse >= 0;
     const flash = lit && Math.floor(time * 18) % 2 === 0;
-    ctx.fillStyle = flash ? '#ff5a3d' : '#8a5a2b';
+    ctx.fillStyle = flash ? '#ff5a3d' : b.acid ? '#6f9a3d' : '#8a5a2b';
     ctx.fillRect(b.x + 2, b.y + 3, b.w - 4, b.h - 3);
     ctx.fillStyle = '#4a2f16'; ctx.fillRect(b.x, b.y + 11, b.w, 3); ctx.fillRect(b.x, b.y + b.h - 13, b.w, 3);
-    ctx.fillStyle = flash ? '#ffd166' : '#c22e0e'; ctx.fillRect(b.x + 2, b.y + 4, b.w - 4, 5); // warning band
+    ctx.fillStyle = flash ? '#ffd166' : b.acid ? '#baff9e' : '#c22e0e'; ctx.fillRect(b.x + 2, b.y + 4, b.w - 4, 5); // warning band
+    if (b.acid) { ctx.fillStyle = '#d8ffb0'; ctx.beginPath(); ctx.moveTo(b.x + b.w / 2, b.y + 13); ctx.lineTo(b.x + b.w / 2 + 4, b.y + 21); ctx.arc(b.x + b.w / 2, b.y + 22, 4, 0, 7); ctx.closePath(); ctx.fill(); } // acid drop mark
     ctx.fillStyle = '#e8d9b0'; ctx.fillRect(b.x + b.w / 2 - 1, b.y - 3, 2, 6); // fuse stub
     if (lit) { ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(b.x + b.w / 2, b.y - 4, 3 + Math.sin(time * 30) * 1.2, 0, 7); ctx.fill(); }
   }
@@ -943,8 +998,9 @@ function updatePlayer(dt, inp) {
   }
   if (inp.potionPressed) usePotion();
 
-  // Lava (liquid cells)
-  if (playerInLava() && p.hurtCd <= 0) { damagePlayer(16, p.x); p.vy = -560; }
+  // Liquids: lava burns hot and bounces you out; acid stings and hops you clear
+  if (entityInLiquid(p, lavaGrid) && p.hurtCd <= 0) { damagePlayer(16, p.x); p.vy = -560; }
+  else if (entityInLiquid(p, acidGrid) && p.hurtCd <= 0) { damagePlayer(9, p.x); p.vy = -380; }
   if (p.y > floor.height + 120) { p.y = floor.height - 200; p.vy = 0; damagePlayer(10, p.x); }
 
   p.aimAngle = aimAngle(inp);
@@ -1394,7 +1450,7 @@ function drawPlatforms() {
     }
   }
   if (floor.spawnMeta && !floor.isShop) { const sm = floor.spawnMeta; screenTexts.push({ wx: sm.slopeFrom.x + 36, wy: sm.slopeFrom.y - 10, txt: '▼ DESCEND ▼', size: 12, color: '#ffd166', bold: true, align: 'left' }); }
-  drawLava();
+  drawLiquids();
   // torches
   for (const t of floor.torches) {
     if (t.x < cam.x - 30 || t.x > cam.x + viewW() + 30) continue;
@@ -1770,7 +1826,8 @@ function frame(now) {
       enemies = enemies.filter(e => e.hp > 0);
       updateProjectiles(dt);
       updatePickups(dt);
-      updateLava(dt);
+      updateLiquids(dt);
+      applyAcidToMonsters(dt);
       updateBarrels(dt);
       updateFx(dt);
       // camera follow (no x overshoot beyond walls)
@@ -1803,6 +1860,7 @@ window.__ambernic = {
   teleportToPortal() { player.x = floor.portal.x + 10; player.y = floor.portal.y; player.vx = 0; player.vy = 0; },
   giveAmber(n) { player.amber += n; },
   damageTerrain,
+  damageEnemy,
   carveRect,
   get boss() { return boss; },
   get enemies() { return enemies; },
@@ -1810,6 +1868,7 @@ window.__ambernic = {
   get barrels() { return barrels; },
   lavaInfo() { if (!lavaGrid) return null; let mn = 1e9, mx = -1; for (const i of lavaSet) { const r = (i / lavaCols) | 0; mn = Math.min(mn, r); mx = Math.max(mx, r); } return { count: lavaSet.size, minRow: mn, maxRow: mx }; },
   lavaCells() { return lavaGrid ? [...lavaSet].map(i => [i % lavaCols, (i / lavaCols) | 0]) : []; },
+  acidCells() { return acidGrid ? [...acidSet].map(i => [i % lavaCols, (i / lavaCols) | 0]) : []; },
 };
 
 // Boot: ambient floor behind the title screen
