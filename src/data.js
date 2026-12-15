@@ -16,6 +16,28 @@ export const SPELLS = {
 export const OFFENSE = ['bolt','fireball','frost','lightning','dig'];
 export const MODIFIERS = ['scatter','homing','pierce','heavy'];
 
+// ── Playable mages: chosen at the start of every run. Each has a starting
+// wand spell and a passive trait that shapes how the run plays. ──
+export const MAGES = [
+  { id:'onesimus', name:'Onesimus', title:'the Ember Adept', cloak:'#5a3d99', cloakLight:'#7a5ea8', hat:'#3d2a66', hatTip:'#4a3580', accent:'#ffb84d',
+    startSpell:'bolt', wand:{ damageMul:1, castRate:3.2, manaCost:6, spread:5 },
+    dmgMul:1.15, maxMana:110, maxHp:100, flyMul:1, dashCdMul:1, speedMul:1, slowTimeMul:1, drBonus:0,
+    blurb:'A balanced wondersmith of the ember court.', trait:'+15% spell damage · +10 max mana' },
+  { id:'mira', name:'Mira', title:'the Winter Witch', cloak:'#2e5a7a', cloakLight:'#4a8ab5', hat:'#24425c', hatTip:'#2e5a7a', accent:'#8be9ff',
+    startSpell:'frost', wand:{ damageMul:1.1, castRate:3.4, manaCost:7, spread:5 },
+    dmgMul:1, maxMana:100, maxHp:100, flyMul:1.35, dashCdMul:1, speedMul:1, slowTimeMul:1.5, drBonus:0,
+    blurb:'She rides the cold winds and never tires of flying.', trait:'Frost lasts 50% longer · +35% flight stamina' },
+  { id:'kael', name:'Kael', title:'the Stormcaller', cloak:'#453a7a', cloakLight:'#6a55b8', hat:'#332a5c', hatTip:'#453a7a', accent:'#c9a7ff',
+    startSpell:'lightning', wand:{ damageMul:0.85, castRate:2.0, manaCost:10, spread:4 },
+    dmgMul:1, maxMana:100, maxHp:100, flyMul:1, dashCdMul:0.7, speedMul:1.08, slowTimeMul:1, drBonus:0,
+    blurb:'Quick feet, quicker lightning. The storm keeps up with him.', trait:'Dash recharges 30% faster · +8% move speed' },
+  { id:'bramble', name:'Bramble', title:'the Gloam Hermit', cloak:'#4a5a2e', cloakLight:'#6f8a45', hat:'#38422a', hatTip:'#4a5a2e', accent:'#d8b07a',
+    startSpell:'fireball', wand:{ damageMul:0.9, castRate:2.0, manaCost:10, spread:6 },
+    dmgMul:1, maxMana:100, maxHp:130, flyMul:1, dashCdMul:1, speedMul:0.96, slowTimeMul:1, drBonus:0.10,
+    blurb:'Slow, sturdy, and entirely unbothered by explosions.', trait:'+30 max HP · 10% damage reduction · −4% speed' },
+];
+export function mageById(id) { return MAGES.find(m => m.id === id) || MAGES[0]; }
+
 export const ARMOR_TIERS = [
   { name:'Padded Garb',  hp:0,   dr:0    },
   { name:'Leather Wrap', hp:20,  dr:0.08 },

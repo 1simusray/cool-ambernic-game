@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, ENEMIES, bossManaRoll, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, ENEMIES, bossManaRoll, MAGES, mageById, depthScale, makeWand, makeBossWand, bossForDepth, bossDropKind, wandLoadout, spellBaseId, spellLevel, spellDisplayName, rollSpellLevel, spellUpgrades, paletteForDepth } from '../src/data.js';
 import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
@@ -197,4 +197,16 @@ test('hopper imps exist and barrels are placed in the world', () => {
   assert.ok(barrels > 5, `expected some barrels, got ${barrels}`);
   const acidBarrels = Array.from({ length: 12 }, (_, i) => createFloor(2, (i + 1) * 77)).reduce((n, f) => n + f.barrels.filter(b => b.acid).length, 0);
   assert.ok(acidBarrels > 2, `expected some acid barrels, got ${acidBarrels}`);
+});
+
+test('four mages including Onesimus, each with a valid starting spell', () => {
+  assert.equal(MAGES.length, 4);
+  assert.equal(MAGES[0].id, 'onesimus');
+  assert.equal(new Set(MAGES.map(m => m.id)).size, 4);
+  for (const m of MAGES) {
+    assert.ok(SPELLS[m.startSpell], `${m.name} start spell`);
+    assert.ok(m.name && m.title && m.trait && m.cloak && m.accent);
+    assert.equal(mageById(m.id), m);
+  }
+  assert.equal(mageById('nobody'), MAGES[0]);
 });

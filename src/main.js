@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, bossDropKind, bossManaRoll, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, MAGES, mageById, depthScale, makeWand, makeBossWand, bossDropKind, bossManaRoll, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
@@ -37,18 +37,28 @@ const screenTexts = []; // world-space text queued for the full-res pass
 let viewShake = { x: 0, y: 0 };
 let player = null, runStats = null, boss = null, barrels = [];
 let frank = null;
+let lastMageId = 'onesimus';
+let selectState = { focus: 0, padPrev: {} };
 
-function freshPlayer() {
-  const starter = { name:'Ember Wand', rarity:'Common', color:'#c9d1d9', slots:2, spells:['bolt'], damageMul:1, castRate:3.2, manaCost:6, spread:5, castIndex:0 };
+function freshPlayer(mageId = 'onesimus') {
+  const mage = mageById(mageId);
+  const starter = {
+    name: `${SPELLS[mage.startSpell].name.split(' ')[0]} Wand`, rarity: 'Common', color: mage.accent,
+    slots: 2, spells: [mage.startSpell],
+    damageMul: mage.wand.damageMul, castRate: mage.wand.castRate, manaCost: mage.wand.manaCost, spread: mage.wand.spread,
+    castIndex: 0,
+  };
   const second = makeWand(Math.random, 1);
   return {
-    x:0, y:0, w:26, h:38, vx:0, vy:0, facing:1, aimAngle:0, onGround:false, coyote:0, jumpBuffer:0,
-    hp:100, maxHp:100, mana:100, maxMana:100, shield:0, fly:100,
-    dashCd:0, dashT:0, dashDir:1, iframes:0, hurtCd:0, castCd:0, meleeCd:0, noManaSfxT:0,
-    wands:[starter, second], wandIndex:0,
-    ownedSpells:[...new Set([...starter.spells, ...second.spells])],
-    potionsHeal:1, potionsShield:0,
-    armorTier:0, weaponTier:0, amber:0,
+    x: 0, y: 0, w: 26, h: 38, vx: 0, vy: 0, facing: 1, aimAngle: 0, onGround: false, coyote: 0, jumpBuffer: 0,
+    mage,
+    hp: mage.maxHp, maxHp: mage.maxHp, mana: mage.maxMana, maxMana: mage.maxMana, shield: 0, fly: 100 * mage.flyMul, flyMax: 100 * mage.flyMul,
+    dmgMul: mage.dmgMul, dashCdMul: mage.dashCdMul, speedMul: mage.speedMul, slowTimeMul: mage.slowTimeMul, drBonus: mage.drBonus,
+    dashCd: 0, dashT: 0, dashDir: 1, iframes: 0, hurtCd: 0, castCd: 0, meleeCd: 0, noManaSfxT: 0,
+    wands: [starter, second], wandIndex: 0,
+    ownedSpells: [...new Set([...starter.spells, ...second.spells])],
+    potionsHeal: 1, potionsShield: 0,
+    armorTier: 0, weaponTier: 0, amber: 0,
   };
 }
 function newRunStats() { return { kills:0, amberFound:0, chests:0, bosses:0, startedAt:performance.now() }; }
@@ -114,6 +124,15 @@ window.addEventListener('keydown', e => {
   keys.add(e.code);
   latch.add(e.code);
   if (e.code === 'Tab') e.preventDefault();
+  if (state === 'select') {
+    if (e.code === 'Escape') closeSelect();
+    else if (e.code === 'ArrowRight' || e.code === 'KeyD') moveSelectFocus(1, 0);
+    else if (e.code === 'ArrowLeft' || e.code === 'KeyA') moveSelectFocus(-1, 0);
+    else if (e.code === 'ArrowDown' || e.code === 'KeyS') moveSelectFocus(0, 1);
+    else if (e.code === 'ArrowUp' || e.code === 'KeyW') moveSelectFocus(0, -1);
+    else if (e.code === 'Enter' || e.code === 'Space') startRun(MAGES[selectState.focus].id);
+    return;
+  }
   if (state === 'inventory') {
     if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyI') { closeInventory(); return; }
     if (e.code === 'ArrowDown' || e.code === 'KeyS') { moveInvFocus(1); return; }
@@ -312,9 +331,9 @@ function castWand(inp) {
     projectiles.push({
       x: player.x + player.w / 2 + Math.cos(a) * 22, y: player.y + player.h / 2 + Math.sin(a) * 10,
       vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-      r: spell.radius, dmg: spell.damage * load.damageMul, color: spell.color, id: spell.id,
+      r: spell.radius, dmg: spell.damage * load.damageMul * (player.dmgMul || 1), color: spell.color, id: spell.id,
       gravity: spell.gravity, explosive: spell.explosive || 0, slow: spell.slow || 0, slowTime: spell.slowTime || 0,
-      chain: spell.chain || 0, homing: load.homing, homingTurn: load.homingTurn || 0, pierce: load.pierce, hostile:false, hit:new Set(), life:2.2, digDepth: spell.dig ? spell.dig * load.damageMul : 0,
+      chain: spell.chain || 0, homing: load.homing, homingTurn: load.homingTurn || 0, pierce: load.pierce, hostile:false, hit:new Set(), life:2.2, digDepth: spell.dig ? spell.dig * load.damageMul * (player.dmgMul || 1) : 0,
     });
   }
   ({ bolt:sfx.cast, fireball:sfx.fire, frost:sfx.cast, lightning:sfx.zap, dig:sfx.hit }[spell.id] || sfx.cast)();
@@ -434,7 +453,7 @@ function explode(x, y, radius, dmg, hostile) {
 
 function damagePlayer(amount, fromX = player.x) {
   if (player.iframes > 0 || player.dashT > 0 || state !== 'play') return;
-  const dr = ARMOR_TIERS[player.armorTier].dr;
+  const dr = Math.min(0.6, ARMOR_TIERS[player.armorTier].dr + (player.drBonus || 0));
   let dmg = amount * (1 - dr);
   if (player.shield > 0) { const absorbed = Math.min(player.shield, dmg); player.shield -= absorbed; dmg -= absorbed; burst(player.x+13, player.y+19, 8, '#9be7ff', 180, .35, 3); }
   player.hp -= dmg; player.iframes = 0.7; player.hurtCd = 0.7;
@@ -620,7 +639,7 @@ function updateProjectiles(dt) {
         const cx = e.x + e.w/2, cy = e.y + e.h/2;
         if (Math.hypot(p.x - cx, p.y - cy) < p.r + Math.max(e.w, e.h) * 0.55) {
           p.hit.add(e);
-          if (p.slow) e.slowT = Math.max(e.slowT, p.slowTime);
+          if (p.slow) e.slowT = Math.max(e.slowT, p.slowTime * (player.slowTimeMul || 1));
           damageEnemy(e, p.dmg, p.vx * 0.18);
           if (p.digDepth && !p.hostile) damageTerrain(p.x, p.y, p.digDepth * 0.7, 56); // digs under the victim too
           if (p.chain && e.hp > 0) {
@@ -964,7 +983,7 @@ function updatePlayer(dt, inp) {
   if (!inp._raw.jump && p.vy < -240) p.vy = -240; // variable jump height
 
   if (inp.dashPressed && p.dashCd <= 0) {
-    p.dashT = 0.16; p.dashCd = 0.85;
+    p.dashT = 0.16; p.dashCd = 0.85 * (p.dashCdMul || 1);
     p.dashDir = inp.moveX !== 0 ? Math.sign(inp.moveX) : p.facing;
     p.facing = p.dashDir; sfx.dash();
   }
@@ -972,7 +991,7 @@ function updatePlayer(dt, inp) {
     p.dashT -= dt; p.vy = 0; p.vx = p.dashDir * 920;
     particles.push({ x:p.x+13, y:p.y+19, vx:0, vy:0, life:0.3, max:0.3, color:'#8be9ff', size:14, grav:0, ghost:true });
   } else {
-    const speed = 345;
+    const speed = 345 * (p.speedMul || 1);
     p.vx = lerp(p.vx, inp.moveX * speed, p.onGround ? 1 - Math.pow(0.00001, dt) : 1 - Math.pow(0.001, dt));
     if (inp.moveX) p.facing = Math.sign(inp.moveX);
     // Noita flight: holding jump in mid-air rises gently, draining stamina.
@@ -988,7 +1007,7 @@ function updatePlayer(dt, inp) {
     }
   }
   moveAndCollide(p, dt);
-  if (p.onGround) p.fly = Math.min(100, p.fly + 170 * dt); // stamina refills on any solid ground
+  if (p.onGround) p.fly = Math.min(p.flyMax || 100, p.fly + 170 * dt); // stamina refills on any solid ground
 
   if (p.castCd <= 0 && inp.castHeld) p.castCd = castWand(inp);
   if (inp.meleePressed && p.meleeCd <= 0) p.meleeCd = meleeAttack();
@@ -1255,13 +1274,88 @@ function updateInventoryPad() { // gamepad: D-pad/stick nav + A activate, Back/S
   inventory.padPrev = { dn, up, a, back };
 }
 
+// ── Character select: pick your mage at the start of a run ──────────────────
+function drawMagePortrait(cv, mg) {
+  const c = cv.getContext('2d');
+  c.clearRect(0, 0, cv.width, cv.height);
+  c.save(); c.translate(cv.width / 2, cv.height - 6);
+  c.fillStyle = mg.cloak;
+  c.beginPath(); c.moveTo(-24, 0); c.lineTo(-19, -46); c.quadraticCurveTo(0, -58, 19, -46); c.lineTo(24, 0); c.quadraticCurveTo(0, 6, -24, 0); c.fill();
+  c.fillStyle = mg.cloakLight; c.globalAlpha = .5;
+  c.beginPath(); c.moveTo(-19, 0); c.lineTo(-8, -48); c.lineTo(0, 0); c.closePath(); c.fill(); c.globalAlpha = 1;
+  c.fillStyle = '#e05252'; c.fillRect(-13, -44, 26, 5); c.fillRect(-24, -40, 10, 4); // scarf
+  c.fillStyle = '#170b2a'; c.beginPath(); c.ellipse(0, -52, 11, 12, 0, 0, 7); c.fill();
+  c.fillStyle = '#ffd166'; c.beginPath(); c.arc(-4, -52, 2, 0, 7); c.arc(4, -52, 2, 0, 7); c.fill();
+  c.fillStyle = mg.hat; c.beginPath(); c.ellipse(0, -62, 20, 5, 0, 0, 7); c.fill();
+  c.fillStyle = mg.hatTip; c.beginPath(); c.moveTo(-9, -62); c.lineTo(4, -84); c.lineTo(12, -62); c.closePath(); c.fill();
+  c.fillStyle = mg.accent; c.fillRect(-9, -66, 21, 4);
+  c.strokeStyle = '#8a5a2b'; c.lineWidth = 4; c.beginPath(); c.moveTo(10, -34); c.lineTo(27, -51); c.stroke();
+  c.fillStyle = mg.accent; c.beginPath(); c.arc(28, -53, 4.5, 0, 7); c.fill();
+  c.fillRect(-3, -16, 6, 5);
+  c.restore();
+}
+function applySelectFocus() {
+  [...$('mage-cards').children].forEach((el, i) => el.classList.toggle('focused', i === selectState.focus));
+}
+function renderSelect() {
+  const wrap = $('mage-cards'); wrap.innerHTML = '';
+  MAGES.forEach((mg, i) => {
+    const card = document.createElement('button');
+    card.className = 'mage-card' + (i === selectState.focus ? ' focused' : '');
+    card.innerHTML = `<canvas width="72" height="96"></canvas><div class="mage-name">${mg.name}</div><div class="mage-title">${mg.title}</div><div class="mage-blurb">${mg.blurb}</div><div class="mage-trait">✦ ${mg.trait}</div><div class="mage-wand">Starts with ${SPELLS[mg.startSpell].name} Wand</div>`;
+    card.onclick = () => startRun(mg.id);
+    card.onmouseenter = () => { selectState.focus = i; applySelectFocus(); };
+    wrap.appendChild(card);
+    drawMagePortrait(card.querySelector('canvas'), mg);
+  });
+}
+function moveSelectFocus(dx, dy) {
+  const cols = window.innerWidth <= 640 ? 2 : 4;
+  selectState.focus = clamp(selectState.focus + dx + dy * cols, 0, MAGES.length - 1);
+  sfx.swap(); applySelectFocus();
+}
+function openSelect() {
+  if (state !== 'title' && state !== 'dead') return;
+  state = 'select';
+  $('title-screen').classList.add('hidden');
+  $('death-screen').classList.add('hidden');
+  $('select-screen').classList.remove('hidden');
+  selectState.focus = Math.max(0, MAGES.findIndex(m => m.id === lastMageId));
+  selectState.padPrev = {};
+  keys.clear(); latch.clear();
+  sfx.swap(); renderSelect();
+}
+function closeSelect() {
+  if (state !== 'select') return;
+  $('select-screen').classList.add('hidden');
+  $('title-screen').classList.remove('hidden');
+  state = 'title';
+  keys.clear(); latch.clear(); sfx.swap();
+}
+on('btn-select-back', closeSelect);
+function updateSelectPad() {
+  const pad = readPad(); if (!pad) return;
+  const dn = padBtn(pad, 13) || (pad.axes[1] || 0) > 0.6, up = padBtn(pad, 12) || (pad.axes[1] || 0) < -0.6;
+  const lf = padBtn(pad, 14) || (pad.axes[0] || 0) < -0.6, rt = padBtn(pad, 15) || (pad.axes[0] || 0) > 0.6;
+  const a = padBtn(pad, 0), b = padBtn(pad, 1) || padBtn(pad, 8);
+  if (dn && !selectState.padPrev.dn) moveSelectFocus(0, 1);
+  if (up && !selectState.padPrev.up) moveSelectFocus(0, -1);
+  if (lf && !selectState.padPrev.lf) moveSelectFocus(-1, 0);
+  if (rt && !selectState.padPrev.rt) moveSelectFocus(1, 0);
+  if (a && !selectState.padPrev.a) startRun(MAGES[selectState.focus].id);
+  if (b && !selectState.padPrev.b) closeSelect();
+  selectState.padPrev = { dn, up, lf, rt, a, b };
+}
+
 // ── Flow: start / pause / death ─────────────────────────────────────────────
-function startRun() {
+function startRun(mageId = lastMageId) {
   unlockAudio();
-  player = freshPlayer(); runStats = newRunStats(); groundLoot = [];
+  lastMageId = mageId;
+  player = freshPlayer(mageId); runStats = newRunStats(); groundLoot = [];
   loadFloor(1);
   state = 'play';
   $('title-screen').classList.add('hidden');
+  $('select-screen').classList.add('hidden');
   $('death-screen').classList.add('hidden');
   $('pause-screen').classList.add('hidden');
   $('shop-screen').classList.add('hidden');
@@ -1282,8 +1376,8 @@ function die() {
   setTimeout(() => { if (state === 'dead') $('death-screen').classList.remove('hidden'); }, 700);
   $('hud').classList.add('hidden');
 }
-on('btn-start', startRun);
-on('btn-retry', startRun);
+on('btn-start', openSelect);
+on('btn-retry', openSelect);
 on('btn-pause', () => state === 'pause' ? pauseGame(false) : pauseGame(true));
 on('btn-resume', () => pauseGame(false));
 on('btn-quit', () => { $('pause-screen').classList.add('hidden'); $('hud').classList.add('hidden'); $('title-screen').classList.remove('hidden'); state = 'title'; player = freshPlayer(); runStats = newRunStats(); loadFloor(1); showBest(); });
@@ -1297,13 +1391,13 @@ function showBest() {
 // Start / retry with keyboard or gamepad A on menus
 window.addEventListener('keydown', e => {
   if ((state === 'title' || state === 'dead') && (e.code === 'Enter' || e.code === 'Space')) {
-    if (!$('death-screen').classList.contains('hidden') || state === 'title') startRun();
+    if (!$('death-screen').classList.contains('hidden') || state === 'title') openSelect();
   }
 });
 setInterval(() => { // gamepad confirm on title/death screens
   if (state === 'title' || state === 'dead') {
     const a = padBtn(readPad(), 0);
-    if (a && !padPrev.menuA && (state === 'title' || !$('death-screen').classList.contains('hidden'))) startRun();
+    if (a && !padPrev.menuA && (state === 'title' || !$('death-screen').classList.contains('hidden'))) openSelect();
     padPrev.menuA = a;
   }
 }, 120);
@@ -1319,7 +1413,7 @@ function updateHUD() {
   $('hp-text').textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
   $('mana-fill').style.width = clamp(player.mana / player.maxMana * 100, 0, 100) + '%';
   $('mana-text').textContent = `${Math.floor(player.mana)} mana`;
-  $('fly-fill').style.width = clamp(player.fly, 0, 100) + '%';
+  $('fly-fill').style.width = clamp(player.fly / (player.flyMax || 100) * 100, 0, 100) + '%';
   $('shield-row').classList.toggle('hidden', player.shield <= 0);
   $('shield-fill').style.width = clamp(player.shield / 80 * 100, 0, 100) + '%';
   $('amber').textContent = `◈ ${player.amber} Amber`;
@@ -1707,25 +1801,26 @@ function drawPlayer() {
   const p = player, blink = p.iframes > 0 && Math.floor(time * 20) % 2 === 0;
   ctx.save(); ctx.translate(p.x + p.w/2, p.y + p.h/2);
   if (blink) ctx.globalAlpha = 0.45;
-  // cloak
-  ctx.fillStyle = '#5a3d99';
+  // cloak (per-mage colours)
+  const mc = p.mage || MAGES[0];
+  ctx.fillStyle = mc.cloak;
   ctx.beginPath(); ctx.moveTo(-11, 19); ctx.lineTo(-9, -8); ctx.quadraticCurveTo(0, -20, 9, -8); ctx.lineTo(11, 19); ctx.quadraticCurveTo(0, 24, -11, 19); ctx.fill();
-  ctx.fillStyle = '#7a5ea8'; ctx.beginPath(); ctx.moveTo(-11, 19); ctx.lineTo(-9, -8); ctx.quadraticCurveTo(0, -20, 9, -8); ctx.lineTo(11, 19); ctx.closePath(); ctx.globalAlpha *= 0.5; ctx.fill(); ctx.globalAlpha = blink ? 0.45 : 1;
+  ctx.fillStyle = mc.cloakLight; ctx.beginPath(); ctx.moveTo(-11, 19); ctx.lineTo(-9, -8); ctx.quadraticCurveTo(0, -20, 9, -8); ctx.lineTo(11, 19); ctx.closePath(); ctx.globalAlpha *= 0.5; ctx.fill(); ctx.globalAlpha = blink ? 0.45 : 1;
   // pixel scarf (flutters behind) + belt studs
   ctx.fillStyle = '#e05252';
   const flutter = Math.sin(time * 9) * 2;
   ctx.fillRect(-p.facing * 8 - 7, -5 + flutter * 0.3, 8, 4);
   ctx.fillRect(-p.facing * 8 - 10, -3 + flutter, 5, 3);
   ctx.fillRect(-6, -3, 12, 4);
-  ctx.fillStyle = '#ffd166'; ctx.fillRect(-2, -3, 4, 4); ctx.fillRect(-9, 9, 3, 3); ctx.fillRect(6, 9, 3, 3);
+  ctx.fillStyle = mc.accent; ctx.fillRect(-2, -3, 4, 4); ctx.fillRect(-9, 9, 3, 3); ctx.fillRect(6, 9, 3, 3);
   // face shadow + eyes
   ctx.fillStyle = '#170b2a'; ctx.beginPath(); ctx.ellipse(p.facing * 2, -10, 7, 7.5, 0, 0, 7); ctx.fill();
   ctx.fillStyle = '#ffd166';
   ctx.beginPath(); ctx.arc(p.facing * 2 - 3, -10, 1.5, 0, 7); ctx.arc(p.facing * 2 + 3, -10, 1.5, 0, 7); ctx.fill();
   // hat brim
-  ctx.fillStyle = '#3d2a66'; ctx.beginPath(); ctx.ellipse(0, -16, 13, 3.5, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = '#4a3580'; ctx.beginPath(); ctx.moveTo(-6, -16); ctx.lineTo(3, -30); ctx.lineTo(8, -16); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#ffb84d'; ctx.fillRect(-6, -19, 14, 3);
+  ctx.fillStyle = mc.hat; ctx.beginPath(); ctx.ellipse(0, -16, 13, 3.5, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = mc.hatTip; ctx.beginPath(); ctx.moveTo(-6, -16); ctx.lineTo(3, -30); ctx.lineTo(8, -16); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = mc.accent; ctx.fillRect(-6, -19, 14, 3);
   // wand in aim direction
   const wa = p.aimAngle;
   ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 3.5;
@@ -1841,7 +1936,8 @@ function frame(now) {
     updateFrankPad();
   } else if (state === 'inventory') {
     updateInventoryPad();
-  } else if (state === 'title' || state === 'dead') {
+  } else if (state === 'title' || state === 'dead' || state === 'select') {
+    if (state === 'select') updateSelectPad();
     updateFx(dt);
     if (floor && player) { // slow ambient pan behind menus
       cam.y = clamp(player.y - viewH()/2 + Math.sin(time * 0.25) * 120, 0, Math.max(0, floor.height - viewH()));
