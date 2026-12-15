@@ -112,8 +112,8 @@ const BOSS_WANDS = {
   gloamshade:  { name:"Gloamshade's Maw",       spells:['bolt', 'scatter', 'pierce', 'homing'],   damageMul:1.45, castRate:3.6, manaCost:10, spread:9,  color:'#b388ff' },
   amberlord:   { name:'Amberlord Crown Wand',   spells:['lightning', 'scatter', 'heavy', 'homing'], damageMul:2.3, castRate:3.0, manaCost:14, spread:8,  color:'#ffd166' },
 };
-/** Separate boss-kill blessing: 50% chance of +25 max mana (not boss loot). */
-export function bossManaRoll(rng) { return rng() < 0.5; }
+/** Boss-kill blessing: guaranteed +15 max mana after every boss (not boss loot). */
+export const BOSS_MANA_BONUS = 15;
 
 /** Boss loot roll: 50% signature wand, 50% a wand spell slot. */
 export function spellUpgrades(ownedSpells, depth) {

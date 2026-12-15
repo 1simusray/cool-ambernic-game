@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, MAGES, mageById, depthScale, makeWand, makeBossWand, bossDropKind, bossManaRoll, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, MAGES, mageById, depthScale, makeWand, makeBossWand, bossDropKind, BOSS_MANA_BONUS, wandLoadout, spellBaseId, spellDisplayName, spellEntry, spellLevel, spellUpgrades, SPELL_DMG_MUL, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
@@ -393,8 +393,8 @@ function killEnemy(e) {
   runStats.kills++;
   if (e.kind === 'boss') {
     runStats.bosses++;
-    const manaBonus = bossManaRoll(Math.random); // independent of the loot roll below
-    if (manaBonus) { player.maxMana += 25; player.mana = Math.min(player.maxMana, player.mana + 25); }
+    player.maxMana += BOSS_MANA_BONUS; // guaranteed blessing, independent of the loot roll below
+    player.mana = Math.min(player.maxMana, player.mana + BOSS_MANA_BONUS);
     const bw = makeBossWand(e.bossType, floor.depth);
     burst(e.x + e.w / 2, e.y + e.h / 2, 60, e.color, 460, 1, 5);
     burst(e.x + e.w / 2, e.y + e.h / 2, 30, '#ffd166', 340, .8, 4);
@@ -405,10 +405,10 @@ function killEnemy(e) {
     pickups.push({ kind: 'potion-heal', x: e.x + e.w / 2 + 30, y: e.y + e.h / 2, vx: 60, vy: -240, val: 1, t: 0 });
     if (bossDropKind(Math.random) === 'spellslot') {
       groundLoot.push({ kind: 'spellslot', boss: true, x: e.x + e.w / 2 - 16, y: e.y + e.h - 44, t: 0 });
-      toast(`👑 ${e.name} defeated! A wand spell slot drops — equip a wand and press USE on it!${manaBonus ? ' · ✦ Max mana +25!' : ''}`);
+      toast(`👑 ${e.name} defeated! A wand spell slot drops — equip a wand and press USE on it! · ✦ Max mana +15!`);
     } else {
       groundLoot.push({ kind: 'wand', boss: true, x: e.x + e.w / 2 - 16, y: e.y + e.h - 44, wand: bw, t: 0 });
-      toast(`👑 ${e.name} defeated! Its power lives on — claim the ${bw.name}!${manaBonus ? ' · ✦ Max mana +25!' : ''}`);
+      toast(`👑 ${e.name} defeated! Its power lives on — claim the ${bw.name}! · ✦ Max mana +15!`);
     }
     return;
   }
