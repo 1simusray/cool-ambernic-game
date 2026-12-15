@@ -70,7 +70,7 @@ function loadFloor(depth, shopFloor = false) {
   groundLoot = [];
   floor = shopFloor ? createShopFloor(depth) : createFloor(depth);
   if (shopFloor) {
-    const stock = makeShopStock(mulberry32((Math.random() * 1e9) | 0), depth, { armorTier: player.armorTier, weaponTier: player.weaponTier });
+    const stock = makeShopStock(mulberry32((Math.random() * 1e9) | 0), depth, { armorTier: player.armorTier, weaponTier: player.weaponTier, ownedSpells: player.ownedSpells });
     floor.shopItems = stock.map((item, i) => ({ x: floor.pedestalXs[i] + 32, y: 590, item }));
   }
   const scale = depthScale(depth);
@@ -897,8 +897,12 @@ function buyShopItem(entry) {
     case 'spell': {
       if (!player.ownedSpells.includes(item.spell)) player.ownedSpells.push(item.spell);
       const w = player.wands[player.wandIndex];
-      if (w.spells.length < w.slots && !w.spells.some(e2 => spellBaseId(e2) === spellBaseId(item.spell))) w.spells.push(item.spell);
-      toast(`Learned ${spellDisplayName(item.spell)}! Slot it in your inventory (Tab) or talk to Branna.`); break; }
+      const slotted = w.spells.length < w.slots && !w.spells.some(e2 => spellBaseId(e2) === spellBaseId(item.spell));
+      if (slotted) w.spells.push(item.spell);
+      toast(item.upgradeFrom
+        ? `✦ Upgraded! ${spellDisplayName(item.spell)} added to your collection${slotted ? ` and slotted into ${w.name}!` : ' — swap levels anytime with Tab (inventory).'}`
+        : `Learned ${spellDisplayName(item.spell)}! Slot it in your inventory (Tab) or talk to Branna.`);
+      break; }
     case 'heal': player.hp = player.maxHp; toast('Fully rested at the shrine. ❤'); break;
   }
 }

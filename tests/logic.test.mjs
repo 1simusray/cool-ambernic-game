@@ -164,3 +164,19 @@ test('spell levels ramp with depth and scale stats', () => {
   assert.equal(load.projectiles, 4); // Scatter II: +3
   assert.ok(load.offense.some(o => o.id === 'dig' && o.dig === 10));
 });
+
+test('shop sells a level-up of an owned spell when possible', () => {
+  const rng = mulberry32(3);
+  const stock = makeShopStock(rng, 1, { armorTier: 0, weaponTier: 0, ownedSpells: ['bolt'] });
+  const spell = stock.find(i => i.kind === 'spell');
+  assert.ok(spell.upgradeFrom === 'bolt' && spell.spell === 'bolt#2', `expected bolt#2 upgrade, got ${spell.spell}`);
+  assert.ok(spell.title.includes('II'));
+  // already-_owned next level is skipped: bolt II owned -> offer bolt III
+  const stock2 = makeShopStock(mulberry32(4), 6, { armorTier: 0, weaponTier: 0, ownedSpells: ['bolt', 'bolt#2', 'fireball#3'] });
+  const spell2 = stock2.find(i => i.kind === 'spell');
+  assert.equal(spell2.spell, 'bolt#3');
+  // no owned spells -> falls back to a random (possibly leveled) new spell
+  const stock3 = makeShopStock(mulberry32(5), 8, { armorTier: 0, weaponTier: 0, ownedSpells: [] });
+  const spell3 = stock3.find(i => i.kind === 'spell');
+  assert.ok(!spell3.upgradeFrom && SPELLS[spellBaseId(spell3.spell)]);
+});
