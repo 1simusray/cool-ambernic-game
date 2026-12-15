@@ -1,4 +1,4 @@
-# Build Ambernic on every push to main, then poke the GitHub Pages repo
+# Build Dungeon Fall on every push to main, then poke the GitHub Pages repo
 # so it rebuilds the live site (which pulls THIS repo's latest main).
 #
 # Think of it like a chain of function calls:
@@ -10,7 +10,7 @@
 # personal access token stored as the PAGES_DISPATCH_TOKEN secret here.
 # Until that secret exists this step warns and skips instead of failing.
 
-name: Build Ambernic
+name: Build Dungeon Fall
 
 on:
   push:
@@ -45,7 +45,7 @@ jobs:
       - name: Keep the built game as a downloadable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ambernic-web
+          name: dungeon-fall-web
           path: dist
 
       - name: Tell the GitHub Pages repo to rebuild with latest main

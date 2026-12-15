@@ -1,7 +1,7 @@
 {
   "name": "ambernic-game",
   "version": "0.1.0",
-  "description": "AMBERNIC \u2014 an arcade Noita-like descent. Fight down procedural floors, loot wands & spells, shop between levels. Browser + Android (Capacitor), keyboard / gamepad (D-pad + triggers) / touch.",
+  "description": "Dungeon Fall \u2014 an arcade Noita-like descent. Fight down procedural floors, loot wands & spells, shop between levels. Browser + Android (Capacitor), keyboard / gamepad (D-pad + triggers) / touch.",
   "private": true,
   "type": "module",
   "scripts": {

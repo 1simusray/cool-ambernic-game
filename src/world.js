@@ -1,4 +1,4 @@
-// ── AMBERNIC world: seeded RNG, procedural downward floors, shop stock ────
+// ── Dungeon Fall world: seeded RNG, procedural floors, shop stock ─────────
 import { OFFENSE, MODIFIERS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth, spellEntry, spellDisplayName } from './data.js';
 
 /** Deterministic RNG (mulberry32) so a seed always builds the same floor. */

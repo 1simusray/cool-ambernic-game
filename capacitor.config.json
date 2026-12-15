@@ -1,6 +1,6 @@
 {
   "appId": "com.ambernic.game",
-  "appName": "AMBERNIC",
+  "appName": "Dungeon Fall",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

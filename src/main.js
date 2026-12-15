@@ -1,4 +1,4 @@
-// ── AMBERNIC — Descent of Wands ─────────────────────────────────────────────
+// ── Dungeon Fall — Descent of Wands ────────────────────────────────────────
 // Side-view arcade dungeon descent (Noita-lite): procedural floors, wand &
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual

@@ -1,4 +1,4 @@
-// ── AMBERNIC data: spells, wands, scaling ─────────────────────────────────
+// ── Dungeon Fall data: spells, wands, scaling ─────────────────────────────
 // Pure data + generators (no DOM), so it is unit-testable in Node.
 
 export const SPELLS = {

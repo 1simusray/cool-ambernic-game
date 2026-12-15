@@ -1,4 +1,4 @@
-# ◈ AMBERNIC — Descent of Wands
+# ◈ Dungeon Fall — Descent of Wands
 
 An arcade **Noita-like** dungeon descent for **Android + browser**.
 
