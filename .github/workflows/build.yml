@@ -1,0 +1,67 @@
+# Build Ambernic on every push to main, then poke the GitHub Pages repo
+# so it rebuilds the live site (which pulls THIS repo's latest main).
+#
+# Think of it like a chain of function calls:
+#   push to main  ->  this workflow builds/tests  ->  repository_dispatch
+#                  ->  Pages repo workflow rebuilds  ->  live site updated
+#
+# The cross-repo poke needs a token (see ../1simusray.github.io/README.md):
+# GitHub's built-in GITHUB_TOKEN only works inside ONE repo, so we use a
+# personal access token stored as the PAGES_DISPATCH_TOKEN secret here.
+# Until that secret exists this step warns and skips instead of failing.
+
+name: Build Ambernic
+
+on:
+  push:
+    branches: [main]          # this repo's default branch is "main", not "master"
+  workflow_dispatch:          # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: read              # least privilege: this workflow only reads code
+
+concurrency:
+  group: build-ambernic
+  cancel-in-progress: true    # a newer push supersedes a queued build
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax-check and test
+        run: |
+          npm run check
+          npm test
+
+      - name: Build the web version into dist/
+        run: npm run build:web
+
+      - name: Keep the built game as a downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ambernic-web
+          path: dist
+
+      - name: Tell the GitHub Pages repo to rebuild with latest main
+        env:
+          PAGES_TOKEN: ${{ secrets.PAGES_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$PAGES_TOKEN" ]; then
+            echo "::warning title=Not deployed yet::PAGES_DISPATCH_TOKEN secret is not set on this repo, so the live site was NOT updated. See the setup steps in ../1simusray.github.io/README.md (or cool-ambernic-game README.md)."
+            exit 0
+          fi
+          # Ask 1simusray/1simusray.github.io to run its "deploy" workflow.
+          # That workflow checks out this repo at its latest main and rebuilds.
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer $PAGES_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/1simusray/1simusray.github.io/dispatches \
+            -d "{\"event_type\":\"ambernic-updated\",\"client_payload\":{\"sha\":\"$GITHUB_SHA\"}}"
+          echo "Told 1simusray.github.io to rebuild ✓"

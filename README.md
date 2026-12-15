@@ -108,6 +108,22 @@ Pure logic (`data.js`, `world.js`) has no DOM and is unit-tested:
 npm test
 ```
 
+## Deploying to GitHub Pages (automatic)
+
+Every push to `main` runs `.github/workflows/build.yml`: it syntax-checks,
+tests, builds `dist/`, keeps it as a workflow artifact, then sends a
+`repository_dispatch` event to
+[`1simusray/1simusray.github.io`](https://github.com/1simusray/1simusray.github.io),
+whose workflow rebuilds the live site pulling this repo's latest `main`.
+Result: <https://1simusray.github.io/ambernic/>
+
+That cross-repo poke needs a token, because a workflow's built-in
+`GITHUB_TOKEN` only works inside its own repo. One-time setup (create a
+fine-grained PAT limited to the Pages repo with Actions read/write, then add
+it here as the `PAGES_DISPATCH_TOKEN` secret) is documented in
+`1simusray.github.io`'s README. Until the secret exists, builds still pass —
+the deploy step just warns and skips.
+
 ## Roadmap ideas
 
 - More spell combos (trigger/wrap spells), burning & wet status, destructible terrain
