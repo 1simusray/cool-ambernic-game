@@ -209,33 +209,53 @@ if (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window
 on('btn-touch', () => { document.body.classList.toggle('touch'); toast(document.body.classList.contains('touch') ? 'Touch controls on' : 'Touch controls off'); });
 
 // ── Physics helpers ─────────────────────────────────────────────────────────
+function tryStepUp(e, p) { // lift onto a ≤18px lip (sloped chunk terrain) if the space above is free
+  const lift = (e.y + e.h) - p.y;
+  if (lift <= 0 || lift > 18) return false;
+  const lifted = { x: e.x, y: p.y - e.h, w: e.w, h: e.h };
+  if (floor.platforms.some(o => o !== p && overlap(lifted, o))) return false;
+  e.y = p.y - e.h;
+  return true;
+}
 function moveAndCollide(e, dt) {
-  // Previous-position-aware resolution so overlapping terrain (wall + ridge
-  // unions) resolves against the face actually entered, not any overlap.
-  const prevX = e.x, prevY = e.y;
-  e.x += e.vx * dt;
-  const tryStep = p => { // step-up assist (≤18px lips) so sloped chunk terrain walks smoothly
-    const lift = (e.y + e.h) - p.y;
-    if (lift <= 0 || lift > 18) return false;
-    const lifted = { x: e.x, y: p.y - e.h, w: e.w, h: e.h };
-    return !floor.platforms.some(o => o !== p && overlap(lifted, o));
-  };
-  for (const p of floor.platforms) if (overlap(e, p)) {
-    if (e.vx > 0 && prevX + e.w <= p.x + 1) { if (tryStep(p)) e.y = p.y - e.h; else e.x = Math.min(e.x, p.x - e.w); }
-    else if (e.vx < 0 && prevX >= p.x + p.w - 1) { if (tryStep(p)) e.y = p.y - e.h; else e.x = Math.max(e.x, p.x + p.w); }
-  }
-  e.x = clamp(e.x, 0, floor.width - e.w);
-  e.y += e.vy * dt;
+  // Substepped so fast falls can't tunnel through thin (carved) rock, with
+  // previous positions re-captured per axis — after a step-up lift the Y pass
+  // must see the lifted position, or gravity accumulates and you sink through.
+  const dist = Math.max(Math.abs(e.vx), Math.abs(e.vy)) * dt;
+  const steps = clamp(Math.ceil(dist / 8), 1, 5);
+  const sdt = dt / steps;
+  let wasGround = e.onGround;
   e.onGround = false;
-  let landY = Infinity, bonkY = -Infinity, landed = false, bonked = false;
-  for (const p of floor.platforms) if (overlap(e, p)) {
-    if (e.vy >= 0 && prevY + e.h <= p.y + 1) { landY = Math.min(landY, p.y - e.h); landed = true; }
-    else if (e.vy <= 0 && prevY >= p.y + p.h - 1) { bonkY = Math.max(bonkY, p.y + p.h); bonked = true; }
+  for (let si = 0; si < steps; si++) {
+    // X axis
+    const prevX = e.x;
+    e.x += e.vx * sdt;
+    e.x = clamp(e.x, 0, floor.width - e.w);
+    for (const p of floor.platforms) if (overlap(e, p)) {
+      if (e.vx > 0 && prevX + e.w <= p.x + 1) { if (tryStepUp(e, p)) e.onGround = true; else e.x = Math.min(e.x, p.x - e.w); }
+      else if (e.vx < 0 && prevX >= p.x + p.w - 1) { if (tryStepUp(e, p)) e.onGround = true; else e.x = Math.max(e.x, p.x + p.w); }
+    }
+    // Y axis (prevY captured after X, so step-ups count as standing on that ledge)
+    const prevY = e.y;
+    e.y += e.vy * sdt;
+    let landY = Infinity, bonkY = -Infinity;
+    for (const p of floor.platforms) if (overlap(e, p)) {
+      if (e.vy >= 0 && prevY + e.h <= p.y + 1) landY = Math.min(landY, p.y - e.h);
+      else if (e.vy < 0 && prevY >= p.y + p.h - 1) bonkY = Math.max(bonkY, p.y + p.h);
+    }
+    if (e.vy >= 0 && landY !== Infinity) { e.y = landY; e.onGround = true; e.vy = 0; }
+    else if (e.vy < 0 && bonkY !== -Infinity) { e.y = bonkY; e.vy = 0; }
+    // ground snap: walking downhill keeps contact instead of micro-falling
+    if (!e.onGround && wasGround && e.vy >= 0) {
+      let snapY = Infinity;
+      for (const p of floor.platforms) {
+        if (e.x + e.w > p.x && e.x < p.x + p.w && p.y >= e.y + e.h - 1 && p.y <= e.y + e.h + 7) snapY = Math.min(snapY, p.y - e.h);
+      }
+      if (snapY !== Infinity) { e.y = snapY; e.onGround = true; e.vy = 0; }
+    }
+    wasGround = e.onGround;
+    if (e.y < 0) { e.y = 0; if (e.vy < 0) e.vy = 0; } // cave roof
   }
-  if (landed) { e.y = landY; e.onGround = true; }
-  if (bonked) e.y = bonkY;
-  if (landed || bonked) e.vy = 0;
-  if (e.y < 0) { e.y = 0; if (e.vy < 0) e.vy = 0; } // cave roof
 }
 function groundBelow(x, y) { // is there platform at/below point (x,y)?
   return floor.platforms.some(p => x >= p.x && x <= p.x + p.w && y >= p.y - 4 && y <= p.y + 40);
@@ -708,6 +728,10 @@ function initLava() {
     }
   }
 }
+function supportRow(tx, ty) { // first solid row at/below ty+1 in this column (for downhill checks)
+  for (let r = ty + 1; r < Math.min(lavaRows, ty + 80); r++) if (solidAt(tx, r)) return r;
+  return lavaRows;
+}
 function stepLava() {
   const order = [...lavaSet].sort((a, b) => ((b / lavaCols) | 0) - ((a / lavaCols) | 0)); // lower cells first
   for (const idx of order) {
@@ -720,10 +744,11 @@ function stepLava() {
       if (cellFree(tx + d, ty + 1) && cellFree(tx + d, ty)) { setLava(tx, ty, false); setLava(tx + d, ty + 1, true); moved = true; break; }
     }
     if (moved) continue;
-    for (const d of [dir0, -dir0]) { // sideways dispersion over an edge, then it falls next tick
-      for (const st of [2, 1]) {
+    for (const d of [dir0, -dir0]) { // sideways dispersion: over an edge, levelling over lava, or downhill along a slope
+      for (const st of [3, 2, 1]) {
         const nx = tx + d * st;
-        if (cellFree(nx, ty) && !solidAt(nx, ty + 1) && !lavaAt(nx, ty + 1)) { setLava(tx, ty, false); setLava(nx, ty, true); moved = true; break; }
+        if (!cellFree(nx, ty)) continue;
+        if (cellFree(nx, ty + 1) || lavaAt(nx, ty + 1) || supportRow(nx, ty) > supportRow(tx, ty)) { setLava(tx, ty, false); setLava(nx, ty, true); moved = true; break; }
       }
       if (moved) break;
     }
@@ -733,7 +758,7 @@ function updateLava(dt) {
   if (!lavaGrid) return;
   if (solidDirty) buildSolidGrid();
   lavaAcc += dt;
-  while (lavaAcc >= 0.03) { lavaAcc -= 0.03; if (lavaSet.size) stepLava(); }
+  while (lavaAcc >= 0.025) { lavaAcc -= 0.025; if (lavaSet.size) stepLava(); }
 }
 function playerInLava() {
   if (!lavaGrid) return false;
