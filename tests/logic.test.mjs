@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, wandLoadout, paletteForDepth } from '../src/data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, BOSSES, depthScale, makeWand, makeBossWand, bossForDepth, wandLoadout, paletteForDepth } from '../src/data.js';
 import { mulberry32, createFloor, createShopFloor, surfaceYAt, carveRect, xGap, makeShopStock } from '../src/world.js';
 
 test('mulberry32 is deterministic', () => {
@@ -118,4 +118,27 @@ test('cavern shell walls and roof are indestructible', () => {
 test('counter and pedestals are indestructible', () => {
   assert.equal(carveRect({ x: 0, y: 0, w: 300, h: 70, type: 'counter' }, 10, 10, 20), false);
   assert.equal(carveRect({ x: 0, y: 0, w: 64, h: 40, type: 'pedestal' }, 10, 10, 20), false);
+});
+
+test('monster count doubled and floors have a boss by the portal', () => {
+  assert.equal(depthScale(1).count, 24);
+  assert.equal(depthScale(5).count, 48);
+  assert.equal(depthScale(20).count, 68);
+  const f = createFloor(1, 7);
+  assert.ok(f.boss && f.boss.type === 'embermaw');
+  assert.ok(f.boss.x < f.portal.x && f.boss.y === f.height - 90);
+  assert.equal(f.spawns.length, depthScale(1).count);
+});
+test('boss cycle and signature wands', () => {
+  assert.equal(bossForDepth(1).id, 'embermaw');
+  assert.equal(bossForDepth(2).id, 'frostwidow');
+  assert.equal(bossForDepth(5).id, 'amberlord');
+  assert.equal(bossForDepth(6).id, 'embermaw');
+  for (const b of BOSSES) {
+    const w = makeBossWand(b.id, 3);
+    assert.equal(w.bossPower, b.id);
+    assert.equal(new Set(w.spells).size, w.spells.length);
+    assert.ok(w.spells.length >= 3);
+    for (const sp of w.spells) assert.ok(SPELLS[sp], sp);
+  }
 });

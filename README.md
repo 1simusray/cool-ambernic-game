@@ -57,7 +57,9 @@ Shop: **D-pad ↑↓** (or W/S) + **A / RT** to buy, **B** to descend; mouse/tou
 
 1. **Descend** — a guaranteed-traversable chain of ridges jutting from the
    walls of a massive cavern drops to a
-   portal at the bottom. Greedy side-alcoves hide chests (amber, potions,
+   portal at the bottom — guarded by the floor's **boss**: slay it to open
+   the way and claim its signature wand, themed on its power (the Amberlord
+   every 5th floor). Greedy side-alcoves hide chests (amber, potions,
    wands, spells).
    Your spells chip away at ridge rock and cave floor a little with every
    hit (Fireball carves craters) — sustained fire digs right through; the

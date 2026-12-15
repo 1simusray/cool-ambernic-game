@@ -69,6 +69,37 @@ export function paletteForDepth(depth) {
   return mix(a, b, (d - a.d) / (b.d - a.d));
 }
 
+// ── Floor bosses: one guards the portal at the bottom of every floor. Slay it
+// to unlock the shop shaft and claim its signature wand (its "power"). ──
+export const BOSSES = [
+  { id:'embermaw',    name:'Embermaw',    title:'the Furnace Heart', color:'#ff7b3d', move:'ground', hp:340, damage:22, speed:125, attacks:['breath', 'breath', 'summon'] },
+  { id:'frostwidow',  name:'Frostwidow',  title:'the Silk Winter',   color:'#8be9ff', move:'fly',    hp:300, damage:18, speed:140, attacks:['shards', 'ring', 'shards'] },
+  { id:'stormcaller', name:'Stormcaller', title:'the Iris Howl',     color:'#c9a7ff', move:'fly',    hp:320, damage:20, speed:150, attacks:['zap', 'ring', 'zap'] },
+  { id:'gloamshade',  name:'Gloamshade',  title:'the Hungry Dark',   color:'#b388ff', move:'ground', hp:430, damage:24, speed:100, attacks:['spread', 'summon', 'spread'] },
+  { id:'amberlord',   name:'The Amberlord', title:'King of the Deep', color:'#ffd166', move:'ground', hp:640, damage:26, speed:135, attacks:['breath', 'ring', 'summon', 'zap'] },
+];
+export function bossForDepth(depth) {
+  return BOSSES[(Math.max(1, depth) - 1) % 5]; // 5-cycle; every 5th floor: the Amberlord
+}
+const BOSS_WANDS = {
+  embermaw:    { name:'Embermaw Fang',          spells:['fireball', 'heavy', 'scatter'],          damageMul:1.7,  castRate:2.1, manaCost:11, spread:7,  color:'#ff7b3d' },
+  frostwidow:  { name:'Frostwidow Silk Wand',   spells:['frost', 'pierce', 'homing'],             damageMul:2.0,  castRate:4.2, manaCost:9,  spread:5,  color:'#8be9ff' },
+  stormcaller: { name:'Stormcaller Iris',       spells:['lightning', 'heavy', 'homing'],          damageMul:1.9,  castRate:2.6, manaCost:12, spread:4,  color:'#c9a7ff' },
+  gloamshade:  { name:"Gloamshade's Maw",       spells:['bolt', 'scatter', 'pierce', 'homing'],   damageMul:1.45, castRate:3.6, manaCost:10, spread:9,  color:'#b388ff' },
+  amberlord:   { name:'Amberlord Crown Wand',   spells:['lightning', 'scatter', 'heavy', 'homing'], damageMul:2.3, castRate:3.0, manaCost:14, spread:8,  color:'#ffd166' },
+};
+/** The signature wand a boss drops — themed on its power, grows slightly with depth. */
+export function makeBossWand(bossId, depth = 1) {
+  const t = BOSS_WANDS[bossId] || BOSS_WANDS.embermaw;
+  return {
+    name: t.name, bossPower: bossId,
+    rarity: bossId === 'amberlord' ? 'Legendary' : 'Epic', color: t.color,
+    slots: t.spells.length, spells: [...t.spells],
+    damageMul: +(t.damageMul + Math.min(0.8, depth * 0.04)).toFixed(2),
+    castRate: t.castRate, manaCost: t.manaCost, spread: t.spread, castIndex: 0,
+  };
+}
+
 /** Difficulty scaling for a depth (1-based). */
 export function depthScale(depth) {
   const d = Math.max(1, depth);
@@ -76,7 +107,7 @@ export function depthScale(depth) {
     hpMul:   1 + (d - 1) * 0.38,
     dmgMul:  1 + (d - 1) * 0.16,
     speedMul: Math.min(1.7, 1 + (d - 1) * 0.06),
-    count:   Math.min(34, 9 + d * 3),
+    count:   Math.min(68, 18 + d * 6), // doubled monster density
     height:  Math.min(7600, 3300 + (d - 1) * 520),
   };
 }

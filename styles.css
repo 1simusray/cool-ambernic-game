@@ -21,6 +21,10 @@ button{font-family:inherit;cursor:pointer;color:var(--ink)}
 .fill.mana{background:linear-gradient(180deg,#a5e3ff,var(--mana))}
 .fill.shield{background:linear-gradient(180deg,#d6f6ff,var(--shield))}
 .fill.fly{background:linear-gradient(180deg,#e6fff5,#5eead4)}
+#boss-bar{position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%);width:min(520px,62vw);text-align:center}
+#boss-name{font-weight:900;letter-spacing:.06em;font-size:15px;text-shadow:0 2px 4px #000;margin-bottom:4px}
+.bar.bossbar{height:14px;flex:none}
+.fill.bosshp{background:linear-gradient(180deg,#ffb84d,#ff5a3d)}
 .bar-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;text-shadow:0 1px 2px #000}
 .wand-info{margin-top:6px;font-size:12px;line-height:1.5;background:rgba(0,0,0,.45);border:1px solid rgba(255,184,77,.35);border-radius:8px;padding:6px 9px;max-width:300px}
 .wand-info .slot-off{opacity:.45}

@@ -1,5 +1,5 @@
 // ── AMBERNIC world: seeded RNG, procedural downward floors, shop stock ────
-import { OFFENSE, MODIFIERS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand } from './data.js';
+import { OFFENSE, MODIFIERS, ARMOR_TIERS, WEAPON_TIERS, depthScale, makeWand, bossForDepth } from './data.js';
 
 /** Deterministic RNG (mulberry32) so a seed always builds the same floor. */
 export function mulberry32(seed) {
@@ -77,7 +77,8 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
     chain.push(ridge(cy, side, rand(rng, 520, 680)));
   }
   // Bottom floor + portal.
-  const bottom = add(0, height - 90, width, 90, 'bottom');
+  const bottom = { x: 0, y: height - 90, w: width, h: 90, type: 'bottom' };
+  for (let bx = 0; bx < width; bx += 18) add(bx, height - 90, 20, 90, 'bottom'); // chunked so digging stays local
   chain.push(bottom);
   const portal = { x: width - 250, y: bottom.y - 96, w: 64, h: 96 };
 
@@ -115,7 +116,8 @@ export function createFloor(depth, seed = (Math.random() * 1e9) | 0) {
     spawns.push({ x: sx, y: surfaceYAt(p, sx), kind, elite: rng() < Math.min(0.35, 0.04 + depth * 0.03), plat:p });
   }
 
-  return { depth, seed, width, height, platforms, chain, spawn, spawnMeta: spawnPlat, portal, chests, lava, torches, spawns };
+  const boss = { x: portal.x - 360, y: bottom.y, type: bossForDepth(depth).id }; // guards the portal
+  return { depth, seed, width, height, platforms, chain, spawn, spawnMeta: spawnPlat, portal, boss, chests, lava, torches, spawns };
 }
 
 /** Height of a ridge's sloped surface at world x (plain rects: their top). */
@@ -137,7 +139,8 @@ export function createShopFloor(depth, seed = (Math.random() * 1e9) | 0) {
   add(0, -30, width, 70, 'wallC');                 // roof
   add(0, 0, 90, height, 'wallL');                  // walls
   add(width - 90, 0, 90, height, 'wallR');
-  const floorRect = add(0, 630, width, 90, 'bottom');
+  const floorRect = { x: 0, y: 630, w: width, h: 90, type: 'bottom' };
+  for (let bx = 0; bx < width; bx += 18) add(bx, 630, 20, 90, 'bottom');
   add(640, 560, 330, 70, 'counter');               // keeper's counter
   const pedestalXs = [150, 268, 386, 1000, 1118, 1236, 1354];
   for (const x of pedestalXs) add(x, 590, 64, 40, 'pedestal');

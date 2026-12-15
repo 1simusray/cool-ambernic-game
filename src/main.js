@@ -3,7 +3,7 @@
 // spell looting, shop between floors, permadeath. One input abstraction for
 // keyboard/mouse, gamepad (D-pad + triggers + sticks) and touch (virtual
 // D-pad + buttons). Rendering is plain Canvas — no assets, all procedural.
-import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, depthScale, makeWand, wandLoadout, describeWand, paletteForDepth } from './data.js';
+import { SPELLS, ARMOR_TIERS, WEAPON_TIERS, ENEMIES, BOSSES, depthScale, makeWand, makeBossWand, wandLoadout, describeWand, paletteForDepth } from './data.js';
 import { createFloor, createShopFloor, makeShopStock, mulberry32, surfaceYAt, carveRect } from './world.js';
 import { sfx, unlockAudio, setMuted } from './audio.js';
 
@@ -31,7 +31,7 @@ window.addEventListener('resize', resize); resize();
 let state = 'title'; // title | play | tinker | pause | dead
 let floor = null, enemies = [], projectiles = [], particles = [], pickups = [], texts = [];
 let cam = { x: 0, y: 0 }, shake = 0, time = 0;
-let player = null, runStats = null;
+let player = null, runStats = null, boss = null;
 let tinker = null;
 
 function freshPlayer() {
@@ -47,9 +47,21 @@ function freshPlayer() {
     armorTier:0, weaponTier:0, amber:0,
   };
 }
-function newRunStats() { return { kills:0, amberFound:0, chests:0, startedAt:performance.now() }; }
+function newRunStats() { return { kills:0, amberFound:0, chests:0, bosses:0, startedAt:performance.now() }; }
 
 // ── Floor / entity setup ────────────────────────────────────────────────────
+function createEnemy(s, scale) {
+  const def = ENEMIES[s.kind];
+  const sz = s.elite ? 1.45 : 1;
+  return {
+    ...s, kind: s.kind, name: def.name, color: def.color,
+    w: def.w * sz, h: def.h * sz, x: s.x - def.w / 2, y: s.y - def.h * sz,
+    vx: 0, vy: 0, hp: def.hp * scale.hpMul * (s.elite ? 2.2 : 1), maxHp: def.hp * scale.hpMul * (s.elite ? 2.2 : 1),
+    damage: def.damage * scale.dmgMul * (s.elite ? 1.4 : 1), speed: def.speed * scale.speedMul,
+    amber: [def.amber[0], def.amber[1]], dir: Math.random() < .5 ? -1 : 1,
+    shootT: rr(Math.random, 1, 2.5), slowT: 0, flash: 0, t: Math.random() * 10, homeX: s.x, homeY: s.y - def.h * sz, onGround: false,
+  };
+}
 function loadFloor(depth, shopFloor = false) {
   groundLoot = [];
   floor = shopFloor ? createShopFloor(depth) : createFloor(depth);
@@ -58,18 +70,21 @@ function loadFloor(depth, shopFloor = false) {
     floor.shopItems = stock.map((item, i) => ({ x: floor.pedestalXs[i] + 32, y: 590, item }));
   }
   const scale = depthScale(depth);
-  enemies = floor.spawns.map(s => {
-    const def = ENEMIES[s.kind];
-    const sz = s.elite ? 1.45 : 1;
-    return {
-      ...s, kind:s.kind, name:def.name, color:def.color,
-      w:def.w * sz, h:def.h * sz, x:s.x - def.w / 2, y:s.y - def.h * sz,
-      vx:0, vy:0, hp:def.hp * scale.hpMul * (s.elite ? 2.2 : 1), maxHp:def.hp * scale.hpMul * (s.elite ? 2.2 : 1),
-      damage:def.damage * scale.dmgMul * (s.elite ? 1.4 : 1), speed:def.speed * scale.speedMul,
-      amber:[def.amber[0], def.amber[1]], dir: Math.random() < .5 ? -1 : 1,
-      shootT: rr(Math.random, 1, 2.5), slowT:0, flash:0, t: Math.random() * 10, homeX:s.x, homeY:s.y - def.h * sz, onGround:false,
+  enemies = floor.spawns.map(s2 => createEnemy(s2, scale));
+  boss = null;
+  if (!shopFloor && floor.boss) {
+    const def = BOSSES.find(b => b.id === floor.boss.type) || BOSSES[0];
+    const loopMul = 1 + Math.floor((depth - 1) / 5) * 0.6; // later cycles of the same boss hit harder
+    const hp = Math.round(def.hp * scale.hpMul * loopMul);
+    boss = {
+      kind: 'boss', bossType: def.id, name: def.name, title: def.title, color: def.color, move: def.move, attacks: def.attacks,
+      x: floor.boss.x - 46, y: floor.boss.y - 92, w: 92, h: 92, vx: 0, vy: 0, hp, maxHp: hp,
+      damage: def.damage * scale.dmgMul, speed: def.speed * scale.speedMul, amber: [20, 30], dir: -1,
+      awake: false, attackIdx: 0, shootT: 2.2, flash: 0, slowT: 0, t: Math.random() * 10,
+      homeX: floor.boss.x, homeY: floor.boss.y - 92, onGround: false, elite: false,
     };
-  });
+    enemies.push(boss);
+  }
   projectiles = []; particles = []; texts = [];
   pickups = floor.chests.map(c => ({ ...c, kind:'chest' })); // chests live in pickups list too? no — kept separate below
   pickups = [];
@@ -276,16 +291,39 @@ function meleeAttack() {
 
 function damageEnemy(e, amount, kbx = 0) {
   if (e.hp <= 0) return;
+  if (e.kind === 'boss' && !e.awake) wakeBoss(e);
   e.hp -= amount; e.flash = 0.12;
-  if (e.kind !== 'spitter') e.vx += kbx;
+  if (e.kind !== 'spitter' && e.kind !== 'boss') e.vx += kbx;
   if (e.kind === 'bat') e.vy -= 60;
   addText(e.x + e.w/2, e.y - 8, String(Math.round(amount)), '#ffd166');
   burst(e.x + e.w/2, e.y + e.h/2, 6, e.color, 180, 0.4, 3);
   sfx.hit();
   if (e.hp <= 0) killEnemy(e);
 }
+function wakeBoss(e) {
+  if (e.awake) return;
+  e.awake = true;
+  toast(`⚔ ${e.name} — ${e.title} awakens!`);
+  sfx.boom(); shake = Math.max(shake, 9);
+  burst(e.x + e.w / 2, e.y + e.h / 2, 30, e.color, 320, .7, 4);
+}
+function bossAlive() { return !!(boss && boss.hp > 0); }
 function killEnemy(e) {
   runStats.kills++;
+  if (e.kind === 'boss') {
+    runStats.bosses++;
+    const bw = makeBossWand(e.bossType, floor.depth);
+    burst(e.x + e.w / 2, e.y + e.h / 2, 60, e.color, 460, 1, 5);
+    burst(e.x + e.w / 2, e.y + e.h / 2, 30, '#ffd166', 340, .8, 4);
+    shake = Math.max(shake, 12); sfx.boom(); sfx.portal();
+    const n = 26 + floor.depth * 5;
+    for (let i = 0; i < n; i++) pickups.push({ kind: 'amber', x: e.x + e.w / 2, y: e.y + e.h / 2, vx: rr(Math.random, -260, 260), vy: rr(Math.random, -420, -80), val: 1, t: Math.random() * 10 });
+    pickups.push({ kind: 'heart', x: e.x + e.w / 2 - 30, y: e.y + e.h / 2, vx: -60, vy: -240, val: 30, t: 0 });
+    pickups.push({ kind: 'potion-heal', x: e.x + e.w / 2 + 30, y: e.y + e.h / 2, vx: 60, vy: -240, val: 1, t: 0 });
+    groundLoot.push({ kind: 'wand', boss: true, x: e.x + e.w / 2 - 16, y: e.y + e.h - 44, wand: bw, t: 0 });
+    toast(`👑 ${e.name} defeated! Its power lives on — claim the ${bw.name}!`);
+    return;
+  }
   burst(e.x + e.w/2, e.y + e.h/2, 22, e.color, 320, 0.7, 4);
   shake = Math.max(shake, e.elite ? 6 : 2);
   const n = Math.round(rr(Math.random, e.amber[0], e.amber[1]) * (e.elite ? 3 : 1));
@@ -345,12 +383,68 @@ function usePotion() {
 }
 
 // ── Enemy AI ────────────────────────────────────────────────────────────────
+function bossShoot(e, kind, scale) {
+  const ecx = e.x + e.w / 2, ecy = e.y + e.h / 2, pcx = player.x + 13, pcy = player.y + 19;
+  const base = Math.atan2(pcy - ecy, pcx - ecx);
+  const shot = (a, sp, id, color, r, dmg, grav, explosive = 0) => projectiles.push({
+    x: ecx + Math.cos(a) * 34, y: ecy + Math.sin(a) * 22, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+    r, dmg, color, id, gravity: grav, explosive, slow: 0, slowTime: 0, chain: 0, homing: false, pierce: false, hostile: true, hit: new Set(), life: 3.2,
+  });
+  if (kind === 'breath') { for (const off of [-0.18, 0, 0.18]) shot(base + off, 330, 'fireball', '#ff7b3d', 9, 16 * scale.dmgMul, 120, 70); sfx.fire(); }
+  else if (kind === 'shards') { for (let i = 0; i < 10; i++) shot(i / 10 * Math.PI * 2 + e.t, 250, 'frost', '#8be9ff', 6, 12 * scale.dmgMul, 0); sfx.cast(); }
+  else if (kind === 'zap') { shot(base, 720, 'lightning', '#c9a7ff', 7, 18 * scale.dmgMul, 0); sfx.zap(); }
+  else if (kind === 'ring') { for (let i = 0; i < 14; i++) shot(i / 14 * Math.PI * 2 + e.t * 0.7, 235, 'bolt', '#ffb84d', 6, 13 * scale.dmgMul, 0); sfx.cast(); }
+  else if (kind === 'spread') { for (let i = -2; i <= 2; i++) shot(base + i * 0.13, 430, 'bolt', '#ffb84d', 6, 14 * scale.dmgMul, 0); sfx.cast(); }
+  else if (kind === 'summon') {
+    for (let i = 0; i < 3; i++) {
+      const m = createEnemy({ kind: Math.random() < 0.3 ? 'bat' : 'crawler', x: ecx + (i - 1) * 80, y: e.y + e.h, elite: false }, scale);
+      enemies.push(m); burst(m.x + 16, m.y + 10, 10, '#c9a7ff', 200, .5, 3);
+    }
+    toast(`${e.name} calls minions!`); sfx.portal();
+  }
+  burst(ecx, ecy, 8, e.color, 200, .4, 3);
+}
+const BOSS_ATTACK_CD = { breath: 2.6, shards: 2.4, zap: 1.7, ring: 3.2, spread: 2.1, summon: 6 };
+function updateBoss(e, dt, pcx, pcy, ecx, ecy, d, slowMul, scale) {
+  if (!e.awake) {
+    if (d < 560) wakeBoss(e);
+    else { if (e.move !== 'fly') { e.vy += 1500 * dt; moveAndCollide(e, dt); } return; }
+  }
+  if (e.move === 'fly') {
+    e.vx = lerp(e.vx, clamp((pcx - ecx) * 1.4, -e.speed, e.speed) * slowMul, dt * 2.2);
+    e.vy = lerp(e.vy, clamp(((pcy - 120) - ecy) * 1.4, -e.speed * 0.85, e.speed * 0.85) * slowMul, dt * 2.2);
+    e.x += e.vx * dt; e.y += e.vy * dt;
+    e.x = clamp(e.x, 4, floor.width - e.w - 4); e.y = clamp(e.y, 44, floor.height - e.h - 4);
+    for (const pl of floor.platforms) if (pl.type !== 'wallC' && pl.type !== 'wallL' && pl.type !== 'wallR' && overlap(e, pl)) { e.y = pl.y - e.h; e.vy = -80; }
+  } else {
+    e.vy += 1500 * dt;
+    const want = d < 620 ? Math.sign(pcx - ecx) * e.speed * slowMul * (d < 280 ? 1.35 : 1) : e.dir * e.speed * 0.4 * slowMul;
+    if (d >= 620) e.dir = e.x < e.homeX - 40 ? 1 : e.x > e.homeX + 40 ? -1 : e.dir;
+    e.vx = lerp(e.vx, want, 1 - Math.pow(0.001, dt));
+    const wasGround = e.onGround;
+    moveAndCollide(e, dt);
+    const aheadX = want > 0 ? e.x + e.w + 8 : e.x - 8;
+    if (wasGround && !groundBelow(aheadX, e.y + e.h + 8) && d < 620) e.vy = -560; // leap gaps toward prey
+    if (e.onGround && Math.random() < dt * 0.5 && d < 220 && pcy < ecy - 30) e.vy = -620;
+  }
+  e.shootT -= dt;
+  if (e.shootT <= 0) {
+    const kind = e.attacks[e.attackIdx % e.attacks.length]; e.attackIdx++;
+    bossShoot(e, kind, scale);
+    e.shootT = (BOSS_ATTACK_CD[kind] || 2.4) / scale.speedMul;
+  }
+}
 function updateEnemy(e, dt) {
   e.t += dt; e.flash = Math.max(0, e.flash - dt); e.slowT = Math.max(0, e.slowT - dt);
   const scale = depthScale(floor.depth);
   const slowMul = e.slowT > 0 ? (1 - 0.45) : 1;
   const pcx = player.x + 13, pcy = player.y + 19, ecx = e.x + e.w/2, ecy = e.y + e.h/2;
   const d = Math.hypot(pcx - ecx, pcy - ecy);
+  if (e.kind === 'boss') {
+    updateBoss(e, dt, pcx, pcy, ecx, ecy, d, slowMul, scale);
+    if (e.awake && e.hp > 0 && overlap(player, e)) damagePlayer(e.damage, ecx);
+    return;
+  }
   if (e.kind === 'crawler') {
     e.vy += 1400 * dt;
     let want = 0;
@@ -483,7 +577,10 @@ function tryInteract() {
     if (nearKeeper()) { openTinker(); return true; }
     return false;
   }
-  if (nearPortal()) { enterShop(); return true; }
+  if (nearPortal()) {
+    if (bossAlive()) { toast(`👑 ${boss.name} guards the portal — defeat it first!`); sfx.hit(); return true; }
+    enterShop(); return true;
+  }
   const c = nearChest();
   if (c) { openChest(c); return true; }
   const l = nearLoot();
@@ -507,11 +604,12 @@ function openChest(c) {
 }
 function takeLoot(l) {
   if (l.kind === 'wand') {
+    const taken = l.wand;
     const old = player.wands[player.wandIndex];
-    player.wands[player.wandIndex] = l.wand;
+    player.wands[player.wandIndex] = taken;
     l.wand = old; // what you leave behind stays for the taking
-    for (const s of l.wand.spells) if (!player.ownedSpells.includes(s)) player.ownedSpells.push(s);
-    toast(`Picked up ${l.wand.name} (${l.wand.rarity}) — ${describeWand(l.wand)}`);
+    for (const s of taken.spells) if (!player.ownedSpells.includes(s)) player.ownedSpells.push(s);
+    toast(`${l.boss ? '👑 Boss power claimed! ' : ''}Picked up ${taken.name} (${taken.rarity}) — ${describeWand(taken)}`);
     sfx.pickup();
   } else {
     if (!player.ownedSpells.includes(l.spell)) player.ownedSpells.push(l.spell);
@@ -530,6 +628,7 @@ function currentPrompt() {
     if (nearKeeper()) return '✦ A / E / USE — Talk to Branna: tinker wand spells';
     return null;
   }
+  if (nearPortal() && bossAlive()) return `👑 ${boss.name} guards the portal — defeat it to descend!`;
   if (nearPortal()) return '▼ A / E / USE — Enter the between-floors shop';
   if (nearChest()) return '✦ A / E / USE — Open chest';
   const l = nearLoot();
@@ -731,7 +830,7 @@ function die() {
   let best = 0;
   try { best = +(localStorage.getItem('ambernicBest') || 0); if (floor.depth > best) { localStorage.setItem('ambernicBest', floor.depth); best = floor.depth; } } catch {}
   const secs = Math.round((performance.now() - runStats.startedAt) / 1000);
-  $('death-stats').innerHTML = `You reached <b>Depth ${floor.depth}</b> · ☠ ${runStats.kills} kills · ✦ ${runStats.chests} chests<br>◈ ${runStats.amberFound} amber found · ${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}<br><span class="amber-txt">Best depth: ${best}</span>`;
+  $('death-stats').innerHTML = `You reached <b>Depth ${floor.depth}</b> · ☠ ${runStats.kills} kills · ✦ ${runStats.chests} chests<br>👑 ${runStats.bosses} bosses slain · ◈ ${runStats.amberFound} amber found · ${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}<br><span class="amber-txt">Best depth: ${best}</span>`;
   setTimeout(() => { if (state === 'dead') $('death-screen').classList.remove('hidden'); }, 700);
   $('hud').classList.add('hidden');
 }
@@ -781,6 +880,12 @@ function updateHUD() {
   $('wand-info').innerHTML = player.wands.map((ww, i) =>
     `<span class="${i === player.wandIndex ? '' : 'slot-off'}">${i === player.wandIndex ? '▸' : '·'} ${ww.name} <span style="color:${ww.color}">[${ww.spells.map(s => SPELLS[s].name).join(' + ')}]</span></span>`).join('<br>');
   $('potion-info').textContent = `♥ heal ×${player.potionsHeal} · ⛨ ×${player.potionsShield} · ${ARMOR_TIERS[player.armorTier].name} · ${WEAPON_TIERS[player.weaponTier].name}`;
+  const bb = $('boss-bar');
+  if (bossAlive() && boss.awake) {
+    bb.classList.remove('hidden');
+    $('boss-name').textContent = `👑 ${boss.name} — ${boss.title}`;
+    $('boss-fill').style.width = clamp(boss.hp / boss.maxHp * 100, 0, 100) + '%';
+  } else bb.classList.add('hidden');
   const prog = clamp(player.y / Math.max(1, floor.portal.y + floor.height - floor.portal.y), 0, 1);
   $('progress-fill').style.width = (clamp(player.y / floor.height, 0, 1) * 100) + '%';
   const pr = currentPrompt();
@@ -876,7 +981,7 @@ function drawPlatforms() {
       ctx.globalAlpha = 1;
     }
     // tiny crystal shards sparkle along ridge chunks (denser deeper down)
-    if (p.type === 'ridge' && !covered) {
+    if ((p.type === 'ridge' || p.type === 'bottom') && !covered) {
       const sh = mulberry32(p.x * 13 + p.y * 17)();
       if (sh > 0.8 - Math.min(0.3, floor.depth * 0.02)) {
         const cols2 = ['#5eead4', '#c9a7ff', '#8be9ff', '#ffb84d'];
@@ -1102,7 +1207,41 @@ function drawEnemy(e) {
   if (e.x + e.w < cam.x - 40 || e.x > cam.x + viewW() + 40) return;
   const f = e.flash > 0;
   ctx.fillStyle = f ? '#ffffff' : e.color;
-  if (e.kind === 'crawler') {
+  if (e.kind === 'boss') {
+    const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+    if (e.move === 'fly') {
+      const flap = Math.sin(e.t * 10) * 0.4;
+      for (const sgn of [-1, 1]) {
+        ctx.save(); ctx.translate(cx, cy - 12); ctx.scale(sgn, 1); ctx.rotate(-flap);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(60, -18); ctx.lineTo(46, 14); ctx.lineTo(16, 7); ctx.closePath(); ctx.fill(); ctx.restore();
+      }
+    }
+    ctx.beginPath(); ctx.ellipse(cx, cy + 8, e.w / 2, e.h / 2 - 6, 0, 0, 7); ctx.fill();
+    ctx.fillRect(e.x + 8, e.y + e.h * 0.55, e.w - 16, e.h * 0.4);
+    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.ellipse(cx, cy + 24, e.w * 0.25, e.h * 0.2, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = f ? '#fff' : '#e8d9b0';
+    for (const sgn of [-1, 1]) { ctx.beginPath(); ctx.moveTo(cx + sgn * 26, e.y + 16); ctx.lineTo(cx + sgn * 42, e.y - 8); ctx.lineTo(cx + sgn * 34, e.y + 20); ctx.closePath(); ctx.fill(); }
+    if (e.bossType === 'amberlord') {
+      ctx.fillStyle = '#ffd166'; ctx.fillRect(cx - 20, e.y - 14, 40, 12);
+      for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(cx + i * 14 - 6, e.y - 14); ctx.lineTo(cx + i * 14, e.y - 26); ctx.lineTo(cx + i * 14 + 6, e.y - 14); ctx.closePath(); ctx.fill(); }
+    }
+    ctx.fillStyle = f ? '#fff' : 'rgba(0,0,0,.35)';
+    ctx.fillRect(e.x + 12, e.y + e.h - 8, 20, 8); ctx.fillRect(e.x + e.w - 32, e.y + e.h - 8, 20, 8);
+    const look = e.awake ? (Math.sign((player.x + 13) - cx) || 1) : e.dir;
+    if (e.awake) {
+      ctx.fillStyle = '#ff3b30';
+      ctx.beginPath(); ctx.arc(cx + look * 12 - 10, cy - 6, 5, 0, 7); ctx.arc(cx + look * 12 + 10, cy - 6, 5, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(cx + look * 12 - 10, cy - 6, 2, 0, 7); ctx.arc(cx + look * 12 + 10, cy - 6, 2, 0, 7); ctx.fill();
+      ctx.fillStyle = '#120c1e'; ctx.beginPath(); ctx.ellipse(cx + look * 12, cy + 13, 13, 7, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff';
+      for (const dx of [-8, 0, 8]) { ctx.beginPath(); ctx.moveTo(cx + look * 12 + dx - 3, cy + 8); ctx.lineTo(cx + look * 12 + dx + 3, cy + 8); ctx.lineTo(cx + look * 12 + dx, cy + 16); ctx.closePath(); ctx.fill(); }
+    } else {
+      ctx.fillStyle = '#120c1e'; ctx.fillRect(cx - 17, cy - 8, 12, 3); ctx.fillRect(cx + 5, cy - 8, 12, 3);
+      ctx.font = 'bold 16px monospace'; ctx.fillStyle = '#e9dcff'; ctx.textAlign = 'center';
+      ctx.fillText('Z z', cx + 34, e.y + 8 + Math.sin(time * 2) * 2); ctx.textAlign = 'left';
+    }
+  } else if (e.kind === 'crawler') {
     ctx.beginPath(); ctx.ellipse(e.x + e.w/2, e.y + e.h * 0.62, e.w/2, e.h * 0.42, 0, 0, 7); ctx.fill();
     ctx.fillRect(e.x + 2, e.y + e.h * 0.45, e.w - 4, e.h * 0.3);
     // legs
@@ -1266,6 +1405,9 @@ window.__ambernic = {
   giveAmber(n) { player.amber += n; },
   damageTerrain,
   carveRect,
+  get boss() { return boss; },
+  get enemies() { return enemies; },
+  get groundLoot() { return groundLoot; },
 };
 
 // Boot: ambient floor behind the title screen
